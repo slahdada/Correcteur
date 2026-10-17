@@ -60,17 +60,32 @@ export function useSpeechRecognition(onTranscript?: (newText: string) => void): 
 
       recognition.onerror = (event: any) => {
         console.warn('Erreur SpeechRecognition détectée :', event.error);
-        if (event.error !== 'no-speech' && event.error !== 'aborted') {
-          let msg = `Erreur de reconnaissance vocale : ${event.error}`;
-          if (event.error === 'not-allowed' || event.error === 'security') {
-            msg = 'Accès au microphone refusé ou restreint par le navigateur ou l’environnement (iframe). Essayez d’ouvrir l’application dans un nouvel onglet.';
-          } else if (event.error === 'network') {
-            msg = 'Erreur réseau lors de la communication avec le service de reconnaissance vocale.';
-          } else if (event.error === 'audio-capture') {
-            msg = 'Aucun microphone détecté ou périphérique audio indisponible.';
-          }
-          setError(msg);
+        
+        // Gérer les erreurs spécifiques
+        if (event.error === 'no-speech') {
+          // Souvent ignoré car l'utilisateur n'a simplement rien dit
+          setIsListening(false);
+          return;
         }
+
+        if (event.error === 'aborted') {
+          setIsListening(false);
+          return;
+        }
+
+        let msg = `Erreur de reconnaissance vocale : ${event.error}`;
+        
+        if (event.error === 'not-allowed' || event.error === 'security') {
+          msg = 'Accès au microphone bloqué par la politique de sécurité ou refusé. Ouvrez l’application dans un nouvel onglet pour dicter.';
+        } else if (event.error === 'network') {
+          msg = 'Erreur réseau lors de la communication avec le service de reconnaissance vocale.';
+        } else if (event.error === 'audio-capture') {
+          msg = 'Aucun microphone détecté ou périphérique audio indisponible.';
+        } else if (event.error === 'language-not-supported') {
+          msg = 'La langue sélectionnée n’est pas supportée par votre navigateur.';
+        }
+
+        setError(msg);
         setIsListening(false);
       };
 
@@ -80,7 +95,7 @@ export function useSpeechRecognition(onTranscript?: (newText: string) => void): 
 
       recognitionRef.current = recognition;
     } catch (e) {
-      console.warn('Impossible d’initialiser SpeechRecognition :', e);
+      console.error('Impossible d’initialiser SpeechRecognition :', e);
     }
 
     return () => {
@@ -96,7 +111,6 @@ export function useSpeechRecognition(onTranscript?: (newText: string) => void): 
 
   const openInNewTab = useCallback(() => {
     if (typeof window !== 'undefined') {
-      // Utiliser l'URL courante ou l'URL déployée connue
       window.open(window.location.href, '_blank');
     }
   }, []);
@@ -109,25 +123,24 @@ export function useSpeechRecognition(onTranscript?: (newText: string) => void): 
 
     try {
       setError(null);
-      // Stopper une éventuelle instance active avant d'en lancer une nouvelle
+      
+      // Si déjà en cours, on ne fait rien ou on redémarre
       if (isListening) {
-        try {
-          recognitionRef.current.stop();
-        } catch {
-          // Ignorer
-        }
+        return;
       }
 
       recognitionRef.current.lang = lang;
-      // Démarrage direct sur action utilisateur explicite
+      
+      // Démarrage direct sans getUserMedia préalable qui bloque l'iframe
       recognitionRef.current.start();
     } catch (e: any) {
-      console.warn('Échec du démarrage de la reconnaissance vocale:', e);
+      console.error('Échec du démarrage de la reconnaissance vocale:', e);
       if (e.name === 'InvalidStateError') {
-        // Déjà en cours
+        // Déjà lancé, on synchronise l'état
+        setIsListening(true);
         return;
       }
-      setError('Impossible d’activer le microphone. Vérifiez les autorisations de votre navigateur ou ouvrez l’application dans un nouvel onglet.');
+      setError('Échec du démarrage de la dictée vocale. Vérifiez les autorisations ou ouvrez dans un nouvel onglet.');
       setIsListening(false);
     }
   }, [isSupported, isListening]);
@@ -154,3 +167,4 @@ export function useSpeechRecognition(onTranscript?: (newText: string) => void): 
     openInNewTab,
   };
 }
+
