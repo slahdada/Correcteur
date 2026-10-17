@@ -25,57 +25,63 @@ export function useSpeechRecognition(onTranscript?: (newText: string) => void): 
     if (!isSupported) return;
 
     const SpeechRecognitionAPI = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    const recognition = new SpeechRecognitionAPI();
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.lang = 'fr-FR';
+    let recognition: any = null;
 
-    recognition.onstart = () => {
-      setIsListening(true);
-      setError(null);
-    };
+    try {
+      recognition = new SpeechRecognitionAPI();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = 'fr-FR';
 
-    recognition.onresult = (event: any) => {
-      let interimTranscript = '';
-      let finalTranscript = '';
+      recognition.onstart = () => {
+        setIsListening(true);
+        setError(null);
+      };
 
-      for (let i = event.resultIndex; i < event.results.length; ++i) {
-        const item = event.results[i];
-        if (item.isFinal) {
-          finalTranscript += item[0].transcript;
-        } else {
-          interimTranscript += item[0].transcript;
+      recognition.onresult = (event: any) => {
+        let interimTranscript = '';
+        let finalTranscript = '';
+
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          const item = event.results[i];
+          if (item.isFinal) {
+            finalTranscript += item[0].transcript;
+          } else {
+            interimTranscript += item[0].transcript;
+          }
         }
-      }
 
-      const currentText = finalTranscript || interimTranscript;
-      setTranscript(currentText);
-      if (finalTranscript && onTranscript) {
-        onTranscript(finalTranscript);
-      }
-    };
-
-    recognition.onerror = (event: any) => {
-      console.warn('Erreur SpeechRecognition :', event.error);
-      if (event.error !== 'no-speech' && event.error !== 'aborted') {
-        let msg = `Erreur de dictée vocale : ${event.error}`;
-        if (event.error === 'not-allowed') {
-          msg = 'Accès au microphone refusé. Dans une fenêtre intégrée (iframe), les navigateurs bloquent souvent le micro. Cliquez ci-dessous pour ouvrir l’application dans un nouvel onglet.';
-        } else if (event.error === 'network') {
-          msg = 'Erreur réseau lors de la reconnaissance vocale.';
-        } else if (event.error === 'audio-capture') {
-          msg = 'Aucun microphone détecté sur cet appareil.';
+        const currentText = finalTranscript || interimTranscript;
+        setTranscript(currentText);
+        if (finalTranscript && onTranscript) {
+          onTranscript(finalTranscript);
         }
-        setError(msg);
-      }
-      setIsListening(false);
-    };
+      };
 
-    recognition.onend = () => {
-      setIsListening(false);
-    };
+      recognition.onerror = (event: any) => {
+        console.warn('Erreur SpeechRecognition détectée :', event.error);
+        if (event.error !== 'no-speech' && event.error !== 'aborted') {
+          let msg = `Erreur de reconnaissance vocale : ${event.error}`;
+          if (event.error === 'not-allowed' || event.error === 'security') {
+            msg = 'Accès au microphone refusé ou restreint par le navigateur ou l’environnement (iframe). Essayez d’ouvrir l’application dans un nouvel onglet.';
+          } else if (event.error === 'network') {
+            msg = 'Erreur réseau lors de la communication avec le service de reconnaissance vocale.';
+          } else if (event.error === 'audio-capture') {
+            msg = 'Aucun microphone détecté ou périphérique audio indisponible.';
+          }
+          setError(msg);
+        }
+        setIsListening(false);
+      };
 
-    recognitionRef.current = recognition;
+      recognition.onend = () => {
+        setIsListening(false);
+      };
+
+      recognitionRef.current = recognition;
+    } catch (e) {
+      console.warn('Impossible d’initialiser SpeechRecognition :', e);
+    }
 
     return () => {
       if (recognitionRef.current) {
@@ -90,6 +96,7 @@ export function useSpeechRecognition(onTranscript?: (newText: string) => void): 
 
   const openInNewTab = useCallback(() => {
     if (typeof window !== 'undefined') {
+      // Utiliser l'URL courante ou l'URL déployée connue
       window.open(window.location.href, '_blank');
     }
   }, []);
@@ -102,41 +109,39 @@ export function useSpeechRecognition(onTranscript?: (newText: string) => void): 
 
     try {
       setError(null);
-      // Demander d'abord l'autorisation microphone via getUserMedia pour forcer l'invite du navigateur
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      // Stopper une éventuelle instance active avant d'en lancer une nouvelle
+      if (isListening) {
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          // Arrêter immédiatement le flux après obtention de l'autorisation
-          stream.getTracks().forEach((track) => track.stop());
-        } catch (mediaErr: any) {
-          console.warn('getUserMedia refusé ou restreint:', mediaErr);
-          if (mediaErr.name === 'NotAllowedError' || mediaErr.name === 'SecurityError') {
-            setError(
-              'Accès au microphone bloqué par la politique de sécurité de l’iframe. Ouvrez l’application dans un nouvel onglet pour dicter.'
-            );
-            return;
-          }
+          recognitionRef.current.stop();
+        } catch {
+          // Ignorer
         }
       }
 
       recognitionRef.current.lang = lang;
+      // Démarrage direct sur action utilisateur explicite
       recognitionRef.current.start();
     } catch (e: any) {
-      console.warn('Impossible de démarrer la reconnaissance vocale:', e);
-      setError('Impossible d’accéder au microphone. Vérifiez les autorisations du navigateur ou ouvrez l’application dans un nouvel onglet.');
+      console.warn('Échec du démarrage de la reconnaissance vocale:', e);
+      if (e.name === 'InvalidStateError') {
+        // Déjà en cours
+        return;
+      }
+      setError('Impossible d’activer le microphone. Vérifiez les autorisations de votre navigateur ou ouvrez l’application dans un nouvel onglet.');
+      setIsListening(false);
     }
-  }, [isSupported]);
+  }, [isSupported, isListening]);
 
   const stopListening = useCallback(() => {
-    if (recognitionRef.current && isListening) {
+    if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
       } catch {
         // Ignorer
       }
-      setIsListening(false);
     }
-  }, [isListening]);
+    setIsListening(false);
+  }, []);
 
   return {
     isListening,
