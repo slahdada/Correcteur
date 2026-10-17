@@ -16,38 +16,47 @@ export function useSpeechRecognition(onTranscript?: (newText: string) => void): 
   const [transcript, setTranscript] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
 
+  const onTranscriptRef = useRef(onTranscript);
+  useEffect(() => {
+    onTranscriptRef.current = onTranscript;
+  }, [onTranscript]);
+
   const recognitionRef = useRef<any | null>(null);
   const isSupported =
     typeof window !== 'undefined' &&
     !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
 
-  // Diagnostic intégré au hook
+  // Diagnostic au montage
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      console.log('--- [Hook] DIAGNOSTIC SPEECH RECOGNITION ---');
-      console.log('Supporté (isSupported):', isSupported);
-      console.log('window.SpeechRecognition:', !!(window as any).SpeechRecognition);
-      console.log('window.webkitSpeechRecognition:', !!(window as any).webkitSpeechRecognition);
-      console.log('Contexte sécurisé (HTTPS/Localhost):', window.isSecureContext);
-      console.log('Origine:', window.location.origin);
-      console.log('UA:', navigator.userAgent);
-      console.log('-------------------------------------------');
+      console.log('--- [SpeechRecognition] DIAGNOSTIC ---');
+      console.log('API Supportée:', isSupported);
+      console.log('Contexte sécurisé:', window.isSecureContext);
+      console.log('Permissions Policy Check:', (document as any).featurePolicy?.allowedFeatures().includes('microphone'));
+      
+      // Test de base des permissions audio (diagnostic uniquement)
+      if (typeof navigator.mediaDevices?.getUserMedia === 'function') {
+        navigator.mediaDevices.enumerateDevices().then(devices => {
+          console.log('Périphériques audio détectés:', devices.filter(d => d.kind === 'audioinput').length);
+        });
+      }
     }
   }, [isSupported]);
 
-  useEffect(() => {
-    if (!isSupported) return;
+  // Initialisation unique de l'instance
+  const initRecognition = useCallback(() => {
+    if (!isSupported || recognitionRef.current) return;
 
     const SpeechRecognitionAPI = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    let recognition: any = null;
-
+    
     try {
-      recognition = new SpeechRecognitionAPI();
+      const recognition = new SpeechRecognitionAPI();
       recognition.continuous = true;
       recognition.interimResults = true;
       recognition.lang = 'fr-FR';
 
       recognition.onstart = () => {
+        console.log('SpeechRecognition : Démarrage réel');
         setIsListening(true);
         setError(null);
       };
@@ -67,17 +76,15 @@ export function useSpeechRecognition(onTranscript?: (newText: string) => void): 
 
         const currentText = finalTranscript || interimTranscript;
         setTranscript(currentText);
-        if (finalTranscript && onTranscript) {
-          onTranscript(finalTranscript);
+        if (finalTranscript && onTranscriptRef.current) {
+          onTranscriptRef.current(finalTranscript);
         }
       };
 
       recognition.onerror = (event: any) => {
-        console.warn('Erreur SpeechRecognition détectée :', event.error);
+        console.error('SpeechRecognition Error:', event.error);
         
-        // Gérer les erreurs spécifiques
         if (event.error === 'no-speech') {
-          // Souvent ignoré car l'utilisateur n'a simplement rien dit
           setIsListening(false);
           return;
         }
@@ -87,16 +94,13 @@ export function useSpeechRecognition(onTranscript?: (newText: string) => void): 
           return;
         }
 
-        let msg = `Erreur de reconnaissance vocale : ${event.error}`;
-        
+        let msg = `Erreur : ${event.error}`;
         if (event.error === 'not-allowed' || event.error === 'security') {
-          msg = 'Accès au microphone bloqué par la politique de sécurité ou refusé. Ouvrez l’application dans un nouvel onglet pour dicter.';
+          msg = 'Accès au microphone bloqué (Iframe/Politique de sécurité). Ouvrez l’application dans un nouvel onglet.';
         } else if (event.error === 'network') {
-          msg = 'Erreur réseau lors de la communication avec le service de reconnaissance vocale.';
+          msg = 'Erreur réseau Speech API.';
         } else if (event.error === 'audio-capture') {
-          msg = 'Aucun microphone détecté ou périphérique audio indisponible.';
-        } else if (event.error === 'language-not-supported') {
-          msg = 'La langue sélectionnée n’est pas supportée par votre navigateur.';
+          msg = 'Microphone introuvable ou occupé.';
         }
 
         setError(msg);
@@ -104,24 +108,26 @@ export function useSpeechRecognition(onTranscript?: (newText: string) => void): 
       };
 
       recognition.onend = () => {
+        console.log('SpeechRecognition : Fin de session');
         setIsListening(false);
       };
 
       recognitionRef.current = recognition;
     } catch (e) {
-      console.error('Impossible d’initialiser SpeechRecognition :', e);
+      console.error('Initialisation SpeechRecognition échouée:', e);
     }
+  }, [isSupported]);
 
+  // Nettoyage au démontage
+  useEffect(() => {
     return () => {
       if (recognitionRef.current) {
         try {
           recognitionRef.current.stop();
-        } catch {
-          // Ignorer
-        }
+        } catch (e) {}
       }
     };
-  }, [isSupported, onTranscript]);
+  }, []);
 
   const openInNewTab = useCallback(() => {
     if (typeof window !== 'undefined') {
@@ -130,34 +136,37 @@ export function useSpeechRecognition(onTranscript?: (newText: string) => void): 
   }, []);
 
   const startListening = useCallback(async (lang = 'fr-FR') => {
-    if (!isSupported || !recognitionRef.current) {
-      setError('La dictée vocale n’est pas supportée par ce navigateur.');
+    setError(null);
+    
+    if (!isSupported) {
+      setError('Navigateur non supporté.');
+      return;
+    }
+
+    if (!recognitionRef.current) {
+      initRecognition();
+    }
+
+    if (!recognitionRef.current) {
+      setError('Impossible d’initialiser le service vocal.');
       return;
     }
 
     try {
-      setError(null);
+      if (isListening) return;
       
-      // Si déjà en cours, on ne fait rien ou on redémarre
-      if (isListening) {
-        return;
-      }
-
       recognitionRef.current.lang = lang;
-      
-      // Démarrage direct sans getUserMedia préalable qui bloque l'iframe
       recognitionRef.current.start();
     } catch (e: any) {
-      console.error('Échec du démarrage de la reconnaissance vocale:', e);
+      console.error('Start Error:', e);
       if (e.name === 'InvalidStateError') {
-        // Déjà lancé, on synchronise l'état
         setIsListening(true);
-        return;
+      } else {
+        setError('Erreur technique au démarrage. Essayez d’ouvrir dans un nouvel onglet.');
+        setIsListening(false);
       }
-      setError('Échec du démarrage de la dictée vocale. Vérifiez les autorisations ou ouvrez dans un nouvel onglet.');
-      setIsListening(false);
     }
-  }, [isSupported, isListening]);
+  }, [isSupported, isListening, initRecognition]);
 
   const stopListening = useCallback(() => {
     if (recognitionRef.current) {
