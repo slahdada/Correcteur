@@ -16,18 +16,4 @@ if ('serviceWorker' in navigator) {
   });
 }
 
-// Diagnostic des API de reconnaissance vocale au démarrage
-if (typeof window !== 'undefined') {
-  const hasSR = !!(window as any).SpeechRecognition;
-  const hasWebkitSR = !!(window as any).webkitSpeechRecognition;
-  const isSecure = window.isSecureContext;
-  
-  console.log('--- DIAGNOSTIC DICTÉE VOCALE ---');
-  console.log('window.SpeechRecognition:', hasSR);
-  console.log('window.webkitSpeechRecognition:', hasWebkitSR);
-  console.log('window.isSecureContext (requis pour le micro):', isSecure);
-  console.log('User Agent:', navigator.userAgent);
-  console.log('---------------------------------');
-}
-
 createRoot(document.getElementById('root')!).render(<App />);

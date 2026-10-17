@@ -21,6 +21,20 @@ export function useSpeechRecognition(onTranscript?: (newText: string) => void): 
     typeof window !== 'undefined' &&
     !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
 
+  // Diagnostic intégré au hook
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      console.log('--- [Hook] DIAGNOSTIC SPEECH RECOGNITION ---');
+      console.log('Supporté (isSupported):', isSupported);
+      console.log('window.SpeechRecognition:', !!(window as any).SpeechRecognition);
+      console.log('window.webkitSpeechRecognition:', !!(window as any).webkitSpeechRecognition);
+      console.log('Contexte sécurisé (HTTPS/Localhost):', window.isSecureContext);
+      console.log('Origine:', window.location.origin);
+      console.log('UA:', navigator.userAgent);
+      console.log('-------------------------------------------');
+    }
+  }, [isSupported]);
+
   useEffect(() => {
     if (!isSupported) return;
 
