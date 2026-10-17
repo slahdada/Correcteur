@@ -1,5 +1,5 @@
 import { processOrthotypography, EngineResult, TypoCorrectionItem } from './orthotypographyEngine';
-import { STYLE_TONE_PRESETS, transformParagraphInstantly } from './paragraphStyling';
+import { STYLE_TONE_PRESETS, transformParagraphInstantly, sanitizeTransformedOutput } from './paragraphStyling';
 
 export interface AIProofreadResponse {
   correctedText: string;

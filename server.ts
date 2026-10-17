@@ -195,17 +195,19 @@ app.post('/api/ai/restyle', async (req: Request, res: Response): Promise<void> =
     const targetDescription = styleDescriptions[styleKey] || 'Style élégant et soigné';
 
     const systemInstruction = `Tu es un maître styliste de la langue française et rédacteur éditorial d'élite.
-Tu réécris des paragraphes pour leur donner une tonalité précise tout en préservant scrupuleusement le sens, les données et les intentions de départ.
-Tu appliques sans concession les règles orthotypographiques de l'Imprimerie Nationale (espaces insécables, guillemets français, majuscules accentuées).`;
+Tu réécris uniquement le texte fourni par l'utilisateur selon le registre demandé.
+RÈGLES STRICTES :
+- Respecte scrupuleusement le sens, les noms propres, les chiffres, les faits et la structure en paragraphes du texte source.
+- N'ajoute JAMAIS de phrase d'exemple, de commentaire, d'introduction (comme "Voici votre texte transformé"), ni de conclusion ou d'idée absente du texte source.
+- N'entoure jamais le résultat de guillemets artificiels s'ils ne figurent pas dans le texte d'origine.
+- N'utilise aucun balisage Markdown ni bloc de code.
+- Applique les règles orthotypographiques de l'Imprimerie nationale (espaces insécables, apostrophes courbes, majuscules accentuées).`;
 
-    const prompt = `Réécris le paragraphe suivant selon le style demandé :
-Style cible : "${styleKey}" (${targetDescription})
+    const prompt = `Transforme uniquement le texte suivant selon le registre demandé, sans rien ajouter d'extérieur :
+Registre cible : "${styleKey}" (${targetDescription})
 ${customInstructions ? `Consignes additionnelles : ${customInstructions}\n` : ''}
-
-Paragraphe d'origine :
-"""
-${paragraph}
-"""`;
+Texte à transformer :
+${paragraph}`;
 
     const response = await ai.models.generateContent({
       model: 'gemini-3.1-flash-lite',
