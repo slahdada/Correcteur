@@ -1,0 +1,6 @@
+{
+  "summary": "Plan d'implémentation pour rendre l'installation PWA toujours visible et fonctionnelle dans TypoGraph, incluant une modale interactive de diagnostic PWA (Service Worker, Manifeste, état réseau hors-ligne), des instructions multi-plateformes (Android, iOS, Desktop) et l'intégration complète de vite-plugin-pwa.",
+  "updatedAt": "2026-10-17T21:41:29.223888506Z",
+  "requestFeedback": true,
+  "userFacing": true
+}
