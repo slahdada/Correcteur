@@ -1,5 +1,5 @@
 import { processOrthotypography, EngineResult, TypoCorrectionItem } from './orthotypographyEngine';
-import { STYLE_TONE_PRESETS } from './paragraphStyling';
+import { STYLE_TONE_PRESETS, transformParagraphInstantly } from './paragraphStyling';
 
 export interface AIProofreadResponse {
   correctedText: string;
@@ -18,9 +18,26 @@ export interface AIRestyleResponse {
   keyAdjustments: string[];
 }
 
+interface LanguageToolMatch {
+  message: string;
+  shortMessage?: string;
+  offset: number;
+  length: number;
+  replacements: Array<{ value: string }>;
+  rule?: {
+    id: string;
+    description: string;
+    issueType: string;
+    category?: {
+      id: string;
+      name: string;
+    };
+  };
+}
+
 // Fast client-side LRU caches
-const clientProofreadCache = new Map<string, any>();
-const clientRestyleCache = new Map<string, any>();
+const clientProofreadCache = new Map<string, EngineResult & { isAI: boolean; summary?: string }>();
+const clientRestyleCache = new Map<string, AIRestyleResponse>();
 
 export class ProofreadServiceError extends Error {
   code: string;
@@ -34,9 +51,164 @@ export class ProofreadServiceError extends Error {
 }
 
 /**
- * Lance l'analyse de correction complète via le service d'IA
+ * Moteur hybride autonome (LanguageTool API + Moteur Grammatical & Orthotypographique Local)
+ * Fonctionne sur Vercel sans serveur Express ni clé API, ainsi qu'en mode hors-ligne.
  */
-export async function analyzeAndCorrectText(text: string): Promise<EngineResult & { isAI: boolean; summary?: string }> {
+async function proofreadWithLanguageToolAndLocal(
+  rawText: string,
+  t0: number
+): Promise<EngineResult & { isAI: boolean; summary: string }> {
+  // 1. Première passe : moteur grammatical, conjugaison et orthotypographique local
+  const localFirstPass = processOrthotypography(rawText);
+  let workingText = localFirstPass.cleanedText;
+  const collectedCorrections: TypoCorrectionItem[] = [...localFirstPass.corrections];
+
+  // 2. Deuxième passe : API linguistique française LanguageTool (HTTPS CORS public, sans clé requise)
+  let usedLanguageTool = false;
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5500);
+
+    const ltRes = await fetch('https://api.languagetool.org/v2/check', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: new URLSearchParams({
+        text: workingText,
+        language: 'fr',
+      }).toString(),
+      signal: controller.signal,
+    });
+
+    clearTimeout(timeoutId);
+
+    if (ltRes.ok) {
+      const ltData = await ltRes.json();
+      const matches: LanguageToolMatch[] = Array.isArray(ltData?.matches) ? ltData.matches : [];
+      usedLanguageTool = true;
+
+      // Filtrer les correspondances pertinentes ayant au moins une suggestion de remplacement
+      const validMatches = matches.filter((m) => {
+        if (!m.replacements || m.replacements.length === 0 || m.length <= 0) return false;
+        const originalFragment = workingText.slice(m.offset, m.offset + m.length);
+        const bestReplacement = m.replacements[0].value;
+        if (!bestReplacement || originalFragment === bestReplacement) return false;
+
+        // Éviter que LanguageTool ne signale à tort une espace insécable déjà conforme
+        if (
+          m.rule?.id === 'FRENCH_WHITESPACE' &&
+          (originalFragment.includes('\u00A0') || originalFragment.includes('\u202F'))
+        ) {
+          return false;
+        }
+        return true;
+      });
+
+      // Éliminer les chevauchements éventuels (tri croissant par offset)
+      validMatches.sort((a, b) => a.offset - b.offset);
+      const nonOverlapping: LanguageToolMatch[] = [];
+      let lastEnd = -1;
+      for (const m of validMatches) {
+        if (m.offset >= lastEnd) {
+          nonOverlapping.push(m);
+          lastEnd = m.offset + m.length;
+        }
+      }
+
+      // Appliquer les remplacements de la fin vers le début pour préserver les index exacts
+      const descendingMatches = [...nonOverlapping].sort((a, b) => b.offset - a.offset);
+      const ltItems: TypoCorrectionItem[] = [];
+
+      for (const m of descendingMatches) {
+        const originalFragment = workingText.slice(m.offset, m.offset + m.length);
+        const bestReplacement = m.replacements[0].value;
+
+        workingText =
+          workingText.slice(0, m.offset) +
+          bestReplacement +
+          workingText.slice(m.offset + m.length);
+
+        const catId = (m.rule?.category?.id || '').toUpperCase();
+        const issueType = (m.rule?.issueType || '').toLowerCase();
+
+        let category: TypoCorrectionItem['category'] = 'grammaire';
+        if (catId.includes('TYPO') || catId.includes('PUNCTUATION') || issueType === 'typographical') {
+          category = 'orthotypographie';
+        } else if (catId.includes('SPELL') || catId === 'TYPOS' || issueType === 'misspelling') {
+          category = 'orthographe';
+        } else if (catId.includes('STYLE') || catId.includes('REDUNDANCY') || issueType === 'style') {
+          category = 'style';
+        }
+
+        ltItems.unshift({
+          id: `lt-${m.offset}-${Math.random().toString(36).substring(2, 6)}`,
+          category,
+          title: m.shortMessage || m.rule?.description || 'Correction grammaticale et lexicale',
+          original: originalFragment,
+          replacement: bestReplacement,
+          explanation: m.message,
+          ruleCitation: m.rule?.category?.name || 'Analyse linguistique française',
+          index: m.offset,
+          length: m.length,
+          applied: true,
+        });
+      }
+
+      collectedCorrections.push(...ltItems);
+    }
+  } catch {
+    // En mode hors-ligne ou si LanguageTool est inaccessible, on conserve intégralement le résultat du moteur local
+  }
+
+  // 3. Passe finale de normalisation orthotypographique (apostrophes courbes, espaces insécables)
+  const finalPass = processOrthotypography(workingText);
+  const finalCleaned = finalPass.cleanedText;
+
+  for (const extraCorr of finalPass.corrections) {
+    const alreadyRecorded = collectedCorrections.some(
+      (c) => c.original === extraCorr.original && c.replacement === extraCorr.replacement
+    );
+    if (!alreadyRecorded) {
+      collectedCorrections.push(extraCorr);
+    }
+  }
+
+  const rawDuration = typeof performance !== 'undefined' ? performance.now() - t0 : 80;
+  const duration = Math.max(1, Math.round(rawDuration));
+
+  const stats = {
+    orthotypographyCount: collectedCorrections.filter((c) => c.category === 'orthotypographie').length,
+    spellingCount: collectedCorrections.filter((c) => c.category === 'orthographe').length,
+    grammarCount: collectedCorrections.filter((c) => c.category === 'grammaire').length,
+    styleCount: collectedCorrections.filter((c) => c.category === 'style').length,
+  };
+
+  const totalCount = collectedCorrections.length;
+  const summary =
+    totalCount > 0
+      ? `${totalCount} correction${totalCount > 1 ? 's' : ''} appliquée${totalCount > 1 ? 's' : ''} (${
+          usedLanguageTool ? 'analyse linguistique complète & ' : ''
+        }règles de l’Imprimerie nationale).`
+      : 'Aucune faute détectée : votre texte respecte les règles grammaticales et orthotypographiques françaises.';
+
+  return {
+    cleanedText: finalCleaned,
+    corrections: collectedCorrections,
+    executionTimeMs: duration,
+    stats,
+    isAI: usedLanguageTool,
+    summary,
+  };
+}
+
+/**
+ * Lance l'analyse de correction complète (Serveur IA Gemini -> Repli transparent LanguageTool + Moteur Local sur Vercel)
+ */
+export async function analyzeAndCorrectText(
+  text: string
+): Promise<EngineResult & { isAI: boolean; summary?: string }> {
   const trimmed = text.trim();
   if (!trimmed) {
     throw new ProofreadServiceError('Veuillez saisir ou coller un texte à corriger.', 'EMPTY_INPUT');
@@ -46,123 +218,123 @@ export async function analyzeAndCorrectText(text: string): Promise<EngineResult 
 
   // Vérifier le cache client immédiat
   if (clientProofreadCache.has(trimmed)) {
-    const cached = clientProofreadCache.get(trimmed);
-    const duration = typeof performance !== 'undefined' ? Math.max(1, Math.round(performance.now() - t0)) : 10;
+    const cached = clientProofreadCache.get(trimmed)!;
+    const duration = typeof performance !== 'undefined' ? Math.max(1, Math.round(performance.now() - t0)) : 5;
     return {
       ...cached,
       executionTimeMs: duration,
     };
   }
 
-  let res: Response;
+  // 1. Tenter l'appel au serveur backend (/api/ai/proofread) s'il est disponible
   try {
-    res = await fetch('/api/ai/proofread', {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+    const res = await fetch('/api/ai/proofread', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: trimmed }),
+      signal: controller.signal,
     });
+
+    clearTimeout(timeoutId);
+
+    if (res.ok) {
+      const aiData: AIProofreadResponse = await res.json();
+      if (aiData && typeof aiData.correctedText === 'string' && aiData.correctedText.trim()) {
+        const rawDuration = typeof performance !== 'undefined' ? performance.now() - t0 : 150;
+        const duration = Math.max(1, Math.round(rawDuration));
+
+        // Fusionner avec la normalisation orthotypographique locale pour garantir les espaces insécables et ligatures
+        const localNormalized = processOrthotypography(aiData.correctedText);
+        const finalCleaned = localNormalized.cleanedText;
+
+        const formattedCorrections: TypoCorrectionItem[] = (aiData.corrections || []).map((c, i) => ({
+          id: `ai-corr-${i}-${Math.random().toString(36).substring(2, 6)}`,
+          category: (c.category?.toLowerCase() === 'syntaxe'
+            ? 'grammaire'
+            : (c.category?.toLowerCase() as TypoCorrectionItem['category'])) || 'orthographe',
+          title:
+            c.category === 'orthotypographie'
+              ? 'Règle orthotypographique'
+              : `Correction (${c.category || 'grammaire'})`,
+          original: c.original,
+          replacement: c.replacement,
+          explanation: c.explanation,
+          index: 0,
+          length: c.original?.length || 0,
+          applied: true,
+        }));
+
+        // Ajouter les corrections locales non déjà présentes dans la liste IA
+        const preLocal = processOrthotypography(trimmed);
+        for (const loc of preLocal.corrections) {
+          const exists = formattedCorrections.some(
+            (fc) => fc.original === loc.original && fc.replacement === loc.replacement
+          );
+          if (!exists) {
+            formattedCorrections.push(loc);
+          }
+        }
+
+        const result = {
+          cleanedText: finalCleaned,
+          corrections: formattedCorrections,
+          executionTimeMs: duration,
+          stats: {
+            orthotypographyCount: formattedCorrections.filter((c) => c.category === 'orthotypographie').length,
+            spellingCount: formattedCorrections.filter((c) => c.category === 'orthographe').length,
+            grammarCount: formattedCorrections.filter((c) => c.category === 'grammaire').length,
+            styleCount: formattedCorrections.filter((c) => c.category === 'style').length,
+          },
+          isAI: true,
+          summary:
+            aiData.summary ||
+            'Correction linguistique et mise en conformité typographique effectuées avec succès.',
+        };
+
+        clientProofreadCache.set(trimmed, result);
+        return result;
+      }
+    }
   } catch {
-    throw new ProofreadServiceError(
-      'Impossible de joindre le service de correction. Vérifiez votre connexion réseau.',
-      'NETWORK_ERROR'
-    );
+    // Sur Vercel (statique sans serveur Express) ou hors-ligne, bascule transparente vers le moteur hybride ci-dessous
   }
 
-  if (!res.ok) {
-    let errBody: any = {};
-    try {
-      errBody = await res.json();
-    } catch {
-      // Ignorer si non JSON
-    }
-
-    if (res.status === 503 || errBody.code === 'MISSING_API_KEY') {
-      throw new ProofreadServiceError(
-        'Clé API Gemini non configurée sur le serveur. Veuillez configurer GEMINI_API_KEY dans les secrets du projet.',
-        'MISSING_API_KEY',
-        503
-      );
-    }
-
-    if (res.status === 429 || errBody.code === 'QUOTA_EXCEEDED') {
-      throw new ProofreadServiceError(
-        'Quota d’appels à l’API Gemini temporairement atteint. Veuillez patienter quelques instants avant de réessayer.',
-        'QUOTA_EXCEEDED',
-        429
-      );
-    }
-
-    if (errBody.code === 'INVALID_API_KEY') {
-      throw new ProofreadServiceError(
-        'La clé API Gemini configurée est invalide ou non autorisée.',
-        'INVALID_API_KEY',
-        res.status
-      );
-    }
-
-    throw new ProofreadServiceError(
-      errBody.error || `Erreur lors de la correction (code HTTP ${res.status}).`,
-      errBody.code || 'API_ERROR',
-      res.status
-    );
-  }
-
-  const aiData: AIProofreadResponse = await res.json();
-  const rawDuration = typeof performance !== 'undefined' ? performance.now() - t0 : 150;
-  const duration = Math.max(1, Math.round(rawDuration));
-
-  // Fusionner intelligemment avec la normalisation orthotypographique
-  const localNormalized = processOrthotypography(aiData.correctedText || trimmed);
-  const finalCleaned = localNormalized.cleanedText;
-
-  const formattedCorrections: TypoCorrectionItem[] = (aiData.corrections || []).map((c, i) => ({
-    id: `ai-corr-${i}-${Math.random().toString(36).substring(2, 6)}`,
-    category: (c.category?.toLowerCase() as any) || 'orthographe',
-    title: c.category === 'orthotypographie' ? 'Règle orthotypographique' : `Correction : ${c.category}`,
-    original: c.original,
-    replacement: c.replacement,
-    explanation: c.explanation,
-    index: 0,
-    length: c.original?.length || 0,
-    applied: true,
-  }));
-
-  const result = {
-    cleanedText: finalCleaned,
-    corrections: formattedCorrections.length > 0 ? formattedCorrections : localNormalized.corrections,
-    executionTimeMs: duration,
-    stats: {
-      orthotypographyCount: (formattedCorrections.filter(c => c.category === 'orthotypographie').length || localNormalized.stats.orthotypographyCount),
-      spellingCount: (formattedCorrections.filter(c => c.category === 'orthographe').length || localNormalized.stats.spellingCount),
-      grammarCount: (formattedCorrections.filter(c => c.category === 'grammaire' || (c.category as string) === 'syntaxe').length || localNormalized.stats.grammarCount),
-      styleCount: (formattedCorrections.filter(c => c.category === 'style').length || localNormalized.stats.styleCount),
-    },
-    isAI: true,
-    summary: aiData.summary || 'Correction et mise en conformité typographique effectuées avec succès.',
-  };
-
-  clientProofreadCache.set(trimmed, result);
-  return result;
+  // 2. Repli automatique sans erreur bloquante : LanguageTool + Moteur Grammatical & Orthotypographique Local
+  const fallbackResult = await proofreadWithLanguageToolAndLocal(trimmed, t0);
+  clientProofreadCache.set(trimmed, fallbackResult);
+  return fallbackResult;
 }
 
 /**
- * Repli direct pour appliquer le moteur de règles typographiques locales
+ * Exécution directe du moteur grammatical et typographique local
  */
-export function executeLocalTypographyClean(text: string): EngineResult & { isAI: boolean; summary: string } {
+export function executeLocalTypographyClean(
+  text: string
+): EngineResult & { isAI: boolean; summary: string } {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const res = processOrthotypography(text);
+  const res = processOrthotypography(text.trim());
   const rawDuration = typeof performance !== 'undefined' ? performance.now() - t0 : 2;
   const duration = Math.max(1, Math.round(rawDuration));
   return {
     ...res,
     executionTimeMs: duration,
     isAI: false,
-    summary: 'Correction orthotypographique locale appliquée (règles de ponctuation et de ligatures).',
+    summary:
+      res.corrections.length > 0
+        ? `${res.corrections.length} correction${res.corrections.length > 1 ? 's' : ''} grammaticale${
+            res.corrections.length > 1 ? 's' : ''
+          } et typographique${res.corrections.length > 1 ? 's' : ''} appliquée${
+            res.corrections.length > 1 ? 's' : ''
+          }.`
+        : 'Aucune irrégularité détectée.',
   };
 }
 
 /**
- * Lance la restylisation de paragraphe avec l'IA ou repli contextuel
+ * Lance la restylisation de paragraphe avec l'IA ou repli stylistique complet sur Vercel
  */
 export async function restyleParagraphWithAI(
   paragraph: string,
@@ -171,38 +343,51 @@ export async function restyleParagraphWithAI(
 ): Promise<AIRestyleResponse> {
   const cacheKey = `${styleKey}:::${(customInstructions || '').trim()}:::${paragraph.trim()}`;
   if (clientRestyleCache.has(cacheKey)) {
-    return clientRestyleCache.get(cacheKey);
+    return clientRestyleCache.get(cacheKey)!;
   }
 
   try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+
     const res = await fetch('/api/ai/restyle', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paragraph, styleKey, customInstructions }),
+      signal: controller.signal,
     });
+
+    clearTimeout(timeoutId);
 
     if (res.ok) {
       const data: AIRestyleResponse = await res.json();
-      clientRestyleCache.set(cacheKey, data);
-      return data;
+      if (data && data.restyledParagraph) {
+        clientRestyleCache.set(cacheKey, data);
+        return data;
+      }
     }
-  } catch (err) {
-    console.warn('API de restylage inaccessible, utilisation de la maquette stylistique:', err);
+  } catch {
+    // Repli transparent sur Vercel ou hors-ligne
   }
 
-  // Repli local si hors-ligne ou absence de clé
-  const preset = STYLE_TONE_PRESETS.find(p => p.id === styleKey) || STYLE_TONE_PRESETS[0];
-  const cleaned = processOrthotypography(paragraph).cleanedText;
+  // Repli intelligent : corrige d'abord les fautes via LanguageTool + moteur local, puis transforme le style
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const corrected = await proofreadWithLanguageToolAndLocal(paragraph.trim(), t0);
+  const styled = transformParagraphInstantly(corrected.cleanedText, styleKey, customInstructions);
+  const preset = STYLE_TONE_PRESETS.find((p) => p.id === styleKey) || STYLE_TONE_PRESETS[0];
 
-  return {
-    restyledParagraph: `${cleaned}\n\n[Version stylisée en mode ${preset.name} : ${preset.tagline}]`,
-    toneAnalysis: `Transformation vers le registre ${preset.name}. Recommandation : ${preset.promptGuidance}`,
-    keyAdjustments: [
-      'Application stricte des règles typographiques françaises (espaces insécables, guillemets)',
-      `Orientation du lexique vers le registre ${preset.badge}`,
-      'Harmonisation de la cadence et de la ponctuation',
-    ],
+  const fallbackResponse: AIRestyleResponse = {
+    restyledParagraph: styled.restyledText,
+    toneAnalysis: `Transformation stylistique vers le registre ${preset.name} (${preset.tagline}). ${
+      corrected.corrections.length > 0
+        ? `${corrected.corrections.length} faute(s) corrigée(s) avant reformulation.`
+        : 'Orthotypographie conforme.'
+    }`,
+    keyAdjustments: styled.keyAdjustments,
   };
+
+  clientRestyleCache.set(cacheKey, fallbackResponse);
+  return fallbackResponse;
 }
 
 /**
@@ -215,7 +400,7 @@ export async function checkServerHealth(): Promise<{ status: string; hasApiKey: 
       return await res.json();
     }
   } catch {
-    // Mode totalement déconnecté / hors ligne
+    // Mode statique Vercel ou hors-ligne
   }
-  return { status: 'offline', hasApiKey: false };
+  return { status: 'standalone', hasApiKey: false };
 }

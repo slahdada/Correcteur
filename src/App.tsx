@@ -194,6 +194,8 @@ export default function App() {
                 cleanedText={cleanedText}
                 setCleanedText={setCleanedText}
                 onCorrect={handleCorrect}
+                onApplyAll={handleApplyAll}
+                correctionsCount={corrections.length}
                 isAnalyzing={isAnalyzing}
                 errorMessage={errorMessage}
                 onDismissError={() => setErrorMessage(null)}

@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   Check,
+  CheckCheck,
   Trash2,
   Loader2,
   AlertCircle,
@@ -23,6 +24,8 @@ interface EditorAreaProps {
   cleanedText: string;
   setCleanedText: (text: string) => void;
   onCorrect: () => void;
+  onApplyAll?: () => void;
+  correctionsCount?: number;
   isAnalyzing: boolean;
   errorMessage?: string | null;
   onDismissError?: () => void;
@@ -37,6 +40,8 @@ export const EditorArea: React.FC<EditorAreaProps> = ({
   cleanedText,
   setCleanedText,
   onCorrect,
+  onApplyAll,
+  correctionsCount = 0,
   isAnalyzing,
   errorMessage,
   onDismissError,
@@ -46,11 +51,19 @@ export const EditorArea: React.FC<EditorAreaProps> = ({
 }) => {
   const [showSpacesVisualizer, setShowSpacesVisualizer] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [appliedToast, setAppliedToast] = useState(false);
   const [viewMode, setViewMode] = useState<'split' | 'original' | 'result'>('split');
 
   const isArabicSource = isArabicText(originalText);
   const isArabicResult = isArabicText(cleanedText);
   const textToSpeak = cleanedText || originalText;
+
+  const handleTriggerCorrect = () => {
+    if (viewMode === 'original') {
+      setViewMode('result');
+    }
+    onCorrect();
+  };
 
   const handleCopy = async () => {
     const textToCopy = cleanedText || originalText;
@@ -60,6 +73,19 @@ export const EditorArea: React.FC<EditorAreaProps> = ({
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleReplaceSource = () => {
+    if (!cleanedText) return;
+    if (onApplyAll) {
+      onApplyAll();
+    } else {
+      setOriginalText(cleanedText);
+    }
+    setAppliedToast(true);
+    setTimeout(() => setAppliedToast(false), 2000);
+  };
+
+  const hasDifferences = Boolean(cleanedText && cleanedText.trim() !== originalText.trim());
+
   return (
     <div className="flex flex-col flex-1 h-full min-h-0 bg-slate-50 dark:bg-slate-950 transition-colors">
       {/* Barre d'outils supérieure de l'éditeur */}
@@ -67,7 +93,7 @@ export const EditorArea: React.FC<EditorAreaProps> = ({
         {/* Action principale de correction */}
         <div className="flex items-center gap-2 flex-wrap">
           <button
-            onClick={onCorrect}
+            onClick={handleTriggerCorrect}
             disabled={isAnalyzing}
             title="Lancer la correction intégrale (Raccourci : Ctrl+Entrée ou Cmd+Entrée)"
             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-400 dark:disabled:bg-indigo-700/60 text-white text-xs font-semibold active:scale-95 transition-all cursor-pointer shadow-xs disabled:cursor-not-allowed select-none"
@@ -83,7 +109,20 @@ export const EditorArea: React.FC<EditorAreaProps> = ({
             </kbd>
           </button>
 
-          <DictationButton onAppendText={(text) => setOriginalText(originalText ? `${originalText} ${text}` : text)} />
+          <DictationButton
+            onAppendText={(text) => setOriginalText(originalText ? `${originalText} ${text}` : text)}
+          />
+
+          {hasDifferences && (
+            <button
+              onClick={handleReplaceSource}
+              title="Remplacer le texte source par la version corrigée"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-95"
+            >
+              <CheckCheck className="w-3.5 h-3.5" />
+              <span>{appliedToast ? 'Source mise à jour !' : 'Appliquer au texte source'}</span>
+            </button>
+          )}
         </div>
 
         {/* Utilitaires : Révélateur d'espaces, Vue mobile, Copier, Effacer */}
@@ -110,7 +149,7 @@ export const EditorArea: React.FC<EditorAreaProps> = ({
           <div className="flex lg:hidden items-center p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg">
             <button
               onClick={() => setViewMode('original')}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                 viewMode === 'original'
                   ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-500'
@@ -120,7 +159,7 @@ export const EditorArea: React.FC<EditorAreaProps> = ({
             </button>
             <button
               onClick={() => setViewMode('result')}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                 viewMode === 'result'
                   ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-500'
@@ -248,8 +287,23 @@ export const EditorArea: React.FC<EditorAreaProps> = ({
           }`}
         >
           <div className="px-4 py-2 bg-slate-100/70 dark:bg-slate-900/70 border-b border-slate-200/60 dark:border-slate-800/60 flex items-center justify-between text-xs text-slate-500 font-medium">
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-2">
               <span className="font-semibold text-slate-800 dark:text-slate-200">Texte corrigé</span>
+              {cleanedText && (
+                <span
+                  className={`text-[11px] font-medium ${
+                    correctionsCount > 0 || hasDifferences
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-slate-400 dark:text-slate-500'
+                  }`}
+                >
+                  {correctionsCount > 0
+                    ? `· ${correctionsCount} correction${correctionsCount > 1 ? 's' : ''}`
+                    : hasDifferences
+                    ? '· Corrigé'
+                    : '· Déjà conforme'}
+                </span>
+              )}
               {isArabicResult && (
                 <span className="px-1.5 py-0.2 rounded text-[10px] bg-indigo-100 dark:bg-indigo-950/60 font-mono text-indigo-700 dark:text-indigo-300">
                   العربية
