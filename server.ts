@@ -42,22 +42,19 @@ app.get('/api/health', (_req: Request, res: Response) => {
 const proofreadCache = new Map<string, any>();
 const restyleCache = new Map<string, any>();
 
-// Endpoint: AI Advanced Proofreading (Orthographe, Grammaire, Orthotypographie, Style, العربية)
+// Endpoint: AI Advanced Proofreading (Orthographe, Grammaire, Orthotypographie, Style)
 app.post('/api/ai/proofread', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { text, language } = req.body;
+    const { text } = req.body;
 
-    if (!text || typeof text !== 'string') {
+    if (!text || typeof text !== 'string' || !text.trim()) {
       res.status(400).json({ error: 'Texte requis pour la correction' });
       return;
     }
 
     const trimmed = text.trim();
-    const isArabic = language === 'ar' || /[\u0600-\u06FF]/.test(trimmed);
-    const cacheKey = `${isArabic ? 'ar' : 'fr'}:::${trimmed}`;
-
-    if (proofreadCache.has(cacheKey)) {
-      res.json(proofreadCache.get(cacheKey));
+    if (proofreadCache.has(trimmed)) {
+      res.json(proofreadCache.get(trimmed));
       return;
     }
 
@@ -69,19 +66,8 @@ app.post('/api/ai/proofread', async (req: Request, res: Response): Promise<void>
       return;
     }
 
-    const systemInstruction = isArabic
-      ? `أنت مدقق لغوي ومحرر طباعي خبير في مجمع اللغة العربية وضوابط الترقيم والطباعة العربية الفصيحة.
-مهمتك التدقيق والتصويب الدقيق للنص العربي:
-1. علامات الترقيم العربية السليمة: الفاصلة العربية المقلوبة («،»)، علامة الاستفهام العربية («؟»)، الفاصلة المنقوطة («؛»)، علامتا التنصيص المزدوجتان («...»)، والنقطتان («:»)، مع إلصاق علامات الترقيم بالكلمة السابقة مباشرة دون فراغ قبلها وفراغ واحد بعدها.
-2. التمييز الدقيق بين همزة الوصل وهمزة القطع (إلى، إن، أن، إذا، أصبح، إنجاز، أهم، أكبر...).
-3. التمييز الحاسم بين التاء المربوطة (ـة / ة) والهاء (ـه / ه) المتطرفة (مدرسة، مدينة، حياة...).
-4. التمييز بين الألف المقصورة (ى) والياء (ي) في أواخر الكلمات (على، حتى، إلى، لدى، متى...).
-5. تنوين النصب بالألف (شكراً، عفواً، مرحباً، خيراً، أيضاً...).
-6. تصويب الكلمات الشائعة (هذا، هذه، هؤلاء، ذلك، لكن، إن شاء الله...).
-7. تصويب الركاكة والتراكيب المترجمة والحشو الأسلوبي وتثبيت الفصاحة.
-أعد النص كاملاً مصوّباً ومضبوطاً، وقدم ملخصاً عربياً موجزاً وقائمة بأهم التصويبات.`
-      : `Tu es un réviseur et typographe d'élite en langue française (Imprimerie nationale et Académie française).
-Corrige rapidement et avec une précision absolue :
+    const systemInstruction = `Tu es un réviseur et typographe d'élite en langue française (Imprimerie nationale et Académie française).
+Corrige avec une précision absolue :
 - Majuscules accentuées obligatoires (À, É, È, Ê, Ç).
 - Espaces insécables devant la ponctuation double (: ; ? ! % € $ ») et après «.
 - Vrais guillemets français (« et »).
@@ -89,18 +75,14 @@ Corrige rapidement et avec une précision absolue :
 - Points de suspension typographiques (…).
 - Ligatures obligatoires (œ et æ).
 - Apostrophe courbée (’).
-- Accords grammaticaux et fautes d'usage.`;
+- Accords grammaticaux, orthographe et syntaxe.`;
 
-    const userPrompt = isArabic
-      ? `قم بتدقيق وتصويب وضبط هذا النص باللغة العربية إملائياً وترقيمياً وأسلوبياً:\n\n"""\n${trimmed}\n"""`
-      : `Corrige et analyse ce texte en français :\n\n"""\n${trimmed}\n"""`;
-
+    const modelToUse = 'gemini-3.1-flash-lite';
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
-      contents: userPrompt,
+      model: modelToUse,
+      contents: `Corrige et analyse ce texte en français :\n\n"""\n${trimmed}\n"""`,
       config: {
         systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         temperature: 0.1,
         responseMimeType: 'application/json',
         responseSchema: {
@@ -108,25 +90,25 @@ Corrige rapidement et avec une précision absolue :
           properties: {
             correctedText: {
               type: Type.STRING,
-              description: 'Le texte intégral parfaitement corrigé / النص المصوب كاملاً',
+              description: 'Le texte intégral parfaitement corrigé et typographié',
             },
             summary: {
               type: Type.STRING,
-              description: 'Synthèse éditoriale concise / ملخص موجز للتعديلات',
+              description: 'Synthèse éditoriale concise des améliorations apportées',
             },
             corrections: {
               type: Type.ARRAY,
-              description: 'Liste des corrections principales / قائمة التصويبات',
+              description: 'Liste des corrections principales',
               items: {
                 type: Type.OBJECT,
                 properties: {
                   original: {
                     type: Type.STRING,
-                    description: 'Terme ou fragment original / الكلمة أو العبارة الأصلية',
+                    description: 'Terme ou fragment original avec erreur',
                   },
                   replacement: {
                     type: Type.STRING,
-                    description: 'Terme corrigé / التصويب المعتمد',
+                    description: 'Terme ou fragment corrigé',
                   },
                   category: {
                     type: Type.STRING,
@@ -134,7 +116,7 @@ Corrige rapidement et avec une précision absolue :
                   },
                   explanation: {
                     type: Type.STRING,
-                    description: "Explication claire de la règle / سبب وقاعدة التصويب",
+                    description: "Explication claire de la règle",
                   },
                 },
                 required: ['original', 'replacement', 'category', 'explanation'],
@@ -148,31 +130,44 @@ Corrige rapidement et avec une précision absolue :
 
     const parsedData = JSON.parse(response.text || '{}');
     if (proofreadCache.size > 200) proofreadCache.clear();
-    proofreadCache.set(cacheKey, parsedData);
+    proofreadCache.set(trimmed, parsedData);
     res.json(parsedData);
   } catch (error: any) {
     console.error('Erreur API Gemini /proofread:', error);
+    const errText = error?.message || '';
+    const isQuota = errText.includes('429') || errText.includes('RESOURCE_EXHAUSTED') || errText.includes('quota');
+    const isAuth = errText.includes('API_KEY_INVALID') || errText.includes('API key') || errText.includes('401') || errText.includes('403');
+
+    let clientMessage = 'Erreur lors de l’analyse linguistique avec le service de correction.';
+    let errorCode = 'SERVER_ERROR';
+
+    if (isQuota) {
+      clientMessage = 'Quota de requêtes de l’API temporairement atteint. Veuillez patienter un instant ou réessayer.';
+      errorCode = 'QUOTA_EXCEEDED';
+    } else if (isAuth) {
+      clientMessage = 'Clé API Gemini invalide ou non autorisée. Veuillez vérifier la configuration des secrets.';
+      errorCode = 'INVALID_API_KEY';
+    }
+
     res.status(500).json({
-      error: 'Erreur lors de l’analyse linguistique avec Gemini',
-      message: error?.message || 'Erreur inconnue',
+      error: clientMessage,
+      code: errorCode,
+      detail: isQuota ? 'Quota dépassé' : isAuth ? 'Problème d’authentification' : 'Erreur interne',
     });
   }
 });
 
-// Endpoint: AI Paragraph Restyling (Tone, Rhythm & Vocabulary Shift, FR & AR)
+// Endpoint: AI Paragraph Restyling (Tone, Rhythm & Vocabulary Shift)
 app.post('/api/ai/restyle', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { paragraph, styleKey, customInstructions, language } = req.body;
+    const { paragraph, styleKey, customInstructions } = req.body;
 
     if (!paragraph || typeof paragraph !== 'string') {
       res.status(400).json({ error: 'Paragraphe requis pour la restylisation' });
       return;
     }
 
-    const trimmedPara = paragraph.trim();
-    const isArabic = language === 'ar' || /[\u0600-\u06FF]/.test(trimmedPara);
-    const cacheKey = `${isArabic ? 'ar' : 'fr'}:::${styleKey}:::${(customInstructions || '').trim()}:::${trimmedPara}`;
-
+    const cacheKey = `${styleKey}:::${(customInstructions || '').trim()}:::${paragraph.trim()}`;
     if (restyleCache.has(cacheKey)) {
       res.json(restyleCache.get(cacheKey));
       return;
@@ -186,7 +181,7 @@ app.post('/api/ai/restyle', async (req: Request, res: Response): Promise<void> =
       return;
     }
 
-    const frenchStyleDescriptions: Record<string, string> = {
+    const styleDescriptions: Record<string, string> = {
       academique: 'Universitaire, rigoureux, vocabulaire soutenu, tournures conceptuelles et argumentation structurée.',
       dirigeant: 'Cadre dirigeant, pragmatique, axé sur les résultats, ton stratégique, concis et assertif.',
       journalistique: 'Style journalistique de référence (type Le Monde ou Courrier International), factuel, rythmé, accroche percutante.',
@@ -197,68 +192,42 @@ app.post('/api/ai/restyle', async (req: Request, res: Response): Promise<void> =
       administratif: 'Protocolaire, courtois, respectueux des formules d’usage et de la neutralité institutionnelle.',
     };
 
-    const arabicStyleDescriptions: Record<string, string> = {
-      academique: 'أكاديمي وبحثي رصين: دقة استدلالية، مصطلحات علمية محكمة، وموضوعية استقصائية.',
-      dirigeant: 'تنفيذي ومؤسسي (B2B): براغماتية استراتيجية، تركيز على الأثر والمردود، ولغة قرار حاسمة.',
-      journalistique: 'إعلامي وصحفي استقصائي: سرد وقائعي رشيق، استهلال جاذب، وإيقاع تدفقي متماسك.',
-      concis: 'مقتضب وموجز: إيجاز بليغ، إسقاط الحشو والاستدراك، وبلوغ جوهر المعنى بأقل عدد من الألفاظ.',
-      litteraire: 'أدبي وبلاغي فاخر: جزالة اللفظ، تناغم الفواصل، وسجع لطيف وبيان رفيع وسليم العبارة.',
-      accessible: 'مبسط وتربوي ميسر: وضوح جلي، تفكيك المفاهيم الصعبة، وتشابيه مقربة لأذهان الجمهور العام.',
-      percutant: 'حماسي ومؤثر: لغة نداء محفزة، جمل قصيرة، ووقع قوي للمنشورات والخطب التسويقية.',
-      administratif: 'رسمي وديواني بروتوكولي: وقار مؤسسي، عبارات التقدير والتشريف المعتمدة في المراسلات الرسمية.',
-    };
+    const targetDescription = styleDescriptions[styleKey] || 'Style élégant et soigné';
 
-    const targetDescription = isArabic
-      ? arabicStyleDescriptions[styleKey] || 'صياغة عربية بليغة وجزلة'
-      : frenchStyleDescriptions[styleKey] || 'Style élégant et soigné';
-
-    const systemInstruction = isArabic
-      ? `أنت كاتب ومحرر أسلوبي خبير في اللغة العربية وبلاغتها وأساليب الصياغة الحديثة.
-تقوم بإعادة صياغة الفقرات وتغيير نبرتها وأسلوبها وفق النمط المطلوب بدقة وبلاغة مع الحفاظ التام على المعنى الأصلي والبيانات والأفكار الأساسية، وتطبيق ضوابط الترقيم العربي السليم.`
-      : `Tu es un maître styliste de la langue française et rédacteur éditorial d'élite.
+    const systemInstruction = `Tu es un maître styliste de la langue française et rédacteur éditorial d'élite.
 Tu réécris des paragraphes pour leur donner une tonalité précise tout en préservant scrupuleusement le sens, les données et les intentions de départ.
 Tu appliques sans concession les règles orthotypographiques de l'Imprimerie Nationale (espaces insécables, guillemets français, majuscules accentuées).`;
 
-    const prompt = isArabic
-      ? `أعد صياغة الفقرة التالية باللغة العربية وفق الأسلوب المطلوب :
-النمط المستهدف : "${styleKey}" (${targetDescription})
-${customInstructions ? `توجيهات إضافية : ${customInstructions}\n` : ''}
-
-الفقرة الأصلية :
-"""
-${trimmedPara}
-"""`
-      : `Réécris le paragraphe suivant selon le style demandé :
+    const prompt = `Réécris le paragraphe suivant selon le style demandé :
 Style cible : "${styleKey}" (${targetDescription})
 ${customInstructions ? `Consignes additionnelles : ${customInstructions}\n` : ''}
 
 Paragraphe d'origine :
 """
-${trimmedPara}
+${paragraph}
 """`;
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
+      model: 'gemini-3.1-flash-lite',
       contents: prompt,
       config: {
         systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        temperature: 0.35,
+        temperature: 0.4,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
           properties: {
             restyledParagraph: {
               type: Type.STRING,
-              description: 'Le paragraphe réécrit / الفقرة المصاغة بالأسلوب المختار',
+              description: 'Le paragraphe réécrit dans le style cible demandé',
             },
             toneAnalysis: {
               type: Type.STRING,
-              description: 'Courte analyse de la transformation / تحليل موجز للتحوير الأسلوبي',
+              description: 'Courte analyse de la transformation stylistique et des choix lexicaux',
             },
             keyAdjustments: {
               type: Type.ARRAY,
-              description: 'Liste des ajustements majeurs / أبرز التعديلات الأسلوبية',
+              description: 'Liste des ajustements majeurs (rythme, vocabulaire, structure)',
               items: {
                 type: Type.STRING,
               },
@@ -277,6 +246,101 @@ ${trimmedPara}
     console.error('Erreur API Gemini /restyle:', error);
     res.status(500).json({
       error: 'Erreur lors du restylage du paragraphe',
+      message: error?.message || 'Erreur inconnue',
+    });
+  }
+});
+
+// Endpoint: AI Online TTS (Fallback synthèse vocale haute fidélité pour l'arabe ou le français)
+app.post('/api/ai/tts', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { text, lang } = req.body;
+
+    if (!text || typeof text !== 'string' || !text.trim()) {
+      res.status(400).json({ error: 'Texte requis pour la synthèse vocale' });
+      return;
+    }
+
+    if (!ai) {
+      res.status(503).json({
+        error: 'Service vocal en ligne non configuré',
+        message: 'La clé API Gemini n’est pas configurée pour la synthèse vocale serveur.',
+      });
+      return;
+    }
+
+    const trimmedText = text.trim().slice(0, 1500);
+    const isArabic = lang === 'ar' || /[\u0600-\u06FF]/.test(trimmedText);
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-3.8-flash-lite-tts',
+      contents: [{ role: 'user', parts: [{ text: trimmedText }] }],
+      config: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: isArabic ? 'Kore' : 'Zephyr' },
+          },
+        },
+      },
+    });
+
+    const audioBase64 = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (!audioBase64) {
+      res.status(500).json({ error: 'Aucun flux audio généré par le service vocal' });
+      return;
+    }
+
+    res.json({
+      audioBase64,
+      mimeType: 'audio/wav',
+    });
+  } catch (error: any) {
+    console.error('Erreur API Gemini /tts:', error);
+    res.status(500).json({
+      error: 'Erreur lors de la génération de la synthèse vocale en ligne',
+      message: error?.message || 'Erreur inconnue',
+    });
+  }
+});
+
+// Endpoint: AI Audio Transcription using gemini-3.5-transcribe
+app.post('/api/ai/transcribe', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { audioBase64, mimeType, lang } = req.body;
+
+    if (!audioBase64 || typeof audioBase64 !== 'string') {
+      res.status(400).json({ error: 'Données audio requises pour la transcription' });
+      return;
+    }
+
+    if (!ai) {
+      res.status(503).json({ error: 'Clé API Gemini non configurée pour la transcription' });
+      return;
+    }
+
+    const audioPart = {
+      inlineData: {
+        mimeType: mimeType || 'audio/webm',
+        data: audioBase64,
+      },
+    };
+
+    const prompt = lang === 'ar' || lang?.startsWith('ar')
+      ? 'Transcris cet enregistrement audio fidèlement en arabe littéraire (Fusha).'
+      : 'Transcris cet enregistrement audio fidèlement en français.';
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-3.5-transcribe',
+      contents: { parts: [audioPart, { text: prompt }] },
+    });
+
+    const transcript = (response.text || '').trim();
+    res.json({ transcript });
+  } catch (error: any) {
+    console.error('Erreur API Gemini /transcribe:', error);
+    res.status(500).json({
+      error: 'Erreur lors de la transcription audio par Gemini',
       message: error?.message || 'Erreur inconnue',
     });
   }

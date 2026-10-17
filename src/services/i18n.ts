@@ -40,7 +40,7 @@ export interface Translations {
 
 export const TRANSLATIONS: Record<AppLanguage, Translations> = {
   fr: {
-    appName: 'TypoGraph',
+    appName: 'Correcteur Graph',
     brandTagline: 'Correcteur & Styliste',
     correctionTab: 'Correction & Orthotypo',
     stylerTab: 'Stylisation de Paragraphes',

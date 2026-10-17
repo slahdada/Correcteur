@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Header } from './components/Header';
 import { MetricsBar } from './components/MetricsBar';
 import { EditorArea } from './components/EditorArea';
@@ -6,24 +6,15 @@ import { CorrectionInspector } from './components/CorrectionInspector';
 import { ParagraphStyler } from './components/ParagraphStyler';
 import { TypoGuideModal } from './components/TypoGuideModal';
 import { ExportModal } from './components/ExportModal';
+import { FavoritesModal } from './components/FavoritesModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { processOrthotypography, TypoCorrectionItem } from './services/orthotypographyEngine';
-import { processArabicOrthotypography } from './services/arabicEngine';
-import { analyzeAndCorrectText } from './services/apiService';
-import { AppLanguage, SAMPLE_TEXT_FR, SAMPLE_TEXT_AR } from './services/i18n';
+import { TypoCorrectionItem } from './services/orthotypographyEngine';
+import { analyzeAndCorrectText, executeLocalTypographyClean } from './services/apiService';
+import { useWebSpeech } from './hooks/useWebSpeech';
 
 export default function App() {
+  const speech = useWebSpeech();
   const [activeTab, setActiveTab] = useState<'correction' | 'styler' | 'guide'>('correction');
-  const [language, setLanguage] = useState<AppLanguage>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('typograph_lang');
-      if (saved === 'ar' || saved === 'fr') return saved;
-      // Détection navigateur si arabe
-      if (navigator.language.startsWith('ar')) return 'ar';
-    }
-    return 'fr';
-  });
-
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       return (
@@ -34,57 +25,22 @@ export default function App() {
     return false;
   });
 
-  const [originalText, setOriginalText] = useState<string>(() => {
-    return language === 'ar' ? SAMPLE_TEXT_AR : SAMPLE_TEXT_FR;
-  });
+  const [originalText, setOriginalText] = useState<string>('');
   const [cleanedText, setCleanedText] = useState<string>('');
   const [corrections, setCorrections] = useState<TypoCorrectionItem[]>([]);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [summary, setSummary] = useState<string>('');
   const [isAIActive, setIsAIActive] = useState(false);
-  const [executionTimeMs, setExecutionTimeMs] = useState<number>(0.2);
+  const [executionTimeMs, setExecutionTimeMs] = useState<number | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
+  const [isFavoritesOpen, setIsFavoritesOpen] = useState(false);
+  const [textToSave, setTextToSave] = useState<string>('');
+  const [favoriteCategoryToSave, setFavoriteCategoryToSave] = useState<'correction' | 'style'>('correction');
 
-  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
-
-  // Détection dynamique de l'arabe dans le texte
-  const isArabicText = /[\u0600-\u06FF]/.test(originalText);
-  const isArabic = language === 'ar' || isArabicText;
-
-  // Persistance de la langue et synchronisation de l'attribut dir/lang
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('typograph_lang', language);
-      document.documentElement.lang = language;
-      document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
-    }
-  }, [language]);
-
-  // Bascule automatique du texte d'exemple lors du changement explicite de langue
-  const handleSetLanguage = (newLang: AppLanguage) => {
-    setLanguage(newLang);
-    if (newLang === 'ar' && (originalText === SAMPLE_TEXT_FR || !originalText.trim())) {
-      setOriginalText(SAMPLE_TEXT_AR);
-      const res = processArabicOrthotypography(SAMPLE_TEXT_AR);
-      setCleanedText(res.cleanedText);
-      setCorrections(res.corrections);
-      setExecutionTimeMs(res.executionTimeMs);
-      setSummary('تم تحميل النص العربي التجريبي بنجاح.');
-      setIsAIActive(false);
-    } else if (newLang === 'fr' && (originalText === SAMPLE_TEXT_AR || !originalText.trim())) {
-      setOriginalText(SAMPLE_TEXT_FR);
-      const res = processOrthotypography(SAMPLE_TEXT_FR);
-      setCleanedText(res.cleanedText);
-      setCorrections(res.corrections);
-      setExecutionTimeMs(res.executionTimeMs);
-      setSummary('Texte d’exemple français chargé avec succès.');
-      setIsAIActive(false);
-    }
-  };
-
-  // Synchronisation du mode sombre
+  // Sync dark mode class
   useEffect(() => {
     if (isDarkMode) {
       document.documentElement.classList.add('dark');
@@ -93,101 +49,62 @@ export default function App() {
     }
   }, [isDarkMode]);
 
-  // Traitement initial du texte
-  useEffect(() => {
-    if (originalText && !cleanedText) {
-      const res = isArabic ? processArabicOrthotypography(originalText) : processOrthotypography(originalText);
+  // Main correction action triggered on "Corriger" click or keyboard shortcut
+  const handleCorrect = async () => {
+    const trimmed = originalText.trim();
+    if (!trimmed) {
+      setErrorMessage('Veuillez saisir ou coller un texte à corriger.');
+      setExecutionTimeMs(null);
+      return;
+    }
+
+    setErrorMessage(null);
+    setIsAnalyzing(true);
+
+    try {
+      const res = await analyzeAndCorrectText(trimmed);
       setCleanedText(res.cleanedText);
       setCorrections(res.corrections);
       setExecutionTimeMs(res.executionTimeMs);
-      setSummary(
-        isArabic
-          ? 'تم التدقيق عبر المحرك العربي المحلي الفوري (0ms).'
-          : 'Correction typographique initiale appliquée avec succès.'
-      );
+      setSummary(res.summary || 'Correction appliquée avec succès.');
+      setIsAIActive(res.isAI);
+    } catch (err: any) {
+      console.error('Erreur lors de la correction:', err);
+      const msg = err?.message || 'Une erreur est survenue lors de la correction du texte.';
+      setErrorMessage(msg);
+      setExecutionTimeMs(null);
+    } finally {
+      setIsAnalyzing(false);
     }
-  }, []);
+  };
 
-  // Débounce background pour fluidité optimale (0ms input lag)
-  useEffect(() => {
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
-    }
-
-    debounceTimerRef.current = setTimeout(() => {
-      if (originalText) {
-        const res = isArabic
-          ? processArabicOrthotypography(originalText)
-          : processOrthotypography(originalText);
-        setCleanedText(res.cleanedText);
-        setCorrections(res.corrections);
-        setExecutionTimeMs(res.executionTimeMs);
-      }
-    }, 80);
-
-    return () => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-      }
-    };
-  }, [originalText, isArabic]);
-
-  // Raccourci clavier : Ctrl+Entrée ou Cmd+Entrée pour nettoyer immédiatement
+  // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to run correction
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
-        handleInstantLocalClean();
+        if (!isAnalyzing) {
+          handleCorrect();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [originalText, isArabic]);
+  }, [originalText, isAnalyzing]);
 
-  const handleInstantLocalClean = () => {
-    const res = isArabic
-      ? processArabicOrthotypography(originalText)
-      : processOrthotypography(originalText);
+  // Fallback direct en mode local si l'utilisateur le choisit
+  const handleFallbackLocalClean = () => {
+    if (!originalText.trim()) {
+      setErrorMessage('Veuillez saisir ou coller un texte à corriger.');
+      return;
+    }
+    const res = executeLocalTypographyClean(originalText);
     setCleanedText(res.cleanedText);
     setCorrections(res.corrections);
     setExecutionTimeMs(res.executionTimeMs);
-    setSummary(
-      isArabic
-        ? 'تم التدقيق الفوري عبر المحرك العربي المحلي في طرفة عين.'
-        : 'Correction locale instantanée appliquée en un éclair.'
-    );
+    setSummary('Correction orthotypographique locale appliquée avec succès.');
     setIsAIActive(false);
-  };
-
-  const handleAIDeepAnalyze = async () => {
-    if (!originalText.trim()) return;
-
-    // Optimistic UI : applique immédiatement la correction locale en 0ms
-    const immediateRes = isArabic
-      ? processArabicOrthotypography(originalText)
-      : processOrthotypography(originalText);
-    setCleanedText(immediateRes.cleanedText);
-    setCorrections(immediateRes.corrections);
-    setSummary(
-      isArabic
-        ? 'جاري التحليل الذكي المعمق للنص العربي مع Gemini…'
-        : 'Analyse IA approfondie avec Gemini en cours…'
-    );
-
-    setIsAnalyzing(true);
-    try {
-      const res = await analyzeAndCorrectText(originalText, isArabic ? 'ar' : 'fr');
-      setCleanedText(res.cleanedText);
-      setCorrections(res.corrections);
-      setExecutionTimeMs(res.executionTimeMs);
-      setSummary(res.summary || (isArabic ? 'اكتمل التحليل المعمق بنجاح.' : 'Analyse approfondie terminée.'));
-      setIsAIActive(res.isAI);
-    } catch (err) {
-      console.error(err);
-      handleInstantLocalClean();
-    } finally {
-      setIsAnalyzing(false);
-    }
+    setErrorMessage(null);
   };
 
   const handleApplyCorrection = (id: string) => {
@@ -213,19 +130,31 @@ export default function App() {
     }
   };
 
-  const handleLoadSample = () => {
-    const sample = isArabic ? SAMPLE_TEXT_AR : SAMPLE_TEXT_FR;
-    setOriginalText(sample);
-    const res = isArabic ? processArabicOrthotypography(sample) : processOrthotypography(sample);
-    setCleanedText(res.cleanedText);
-    setCorrections(res.corrections);
-    setExecutionTimeMs(res.executionTimeMs);
-    setSummary(
-      isArabic
-        ? 'تم تحميل النص التجريبي مع أخطاء إملائية وترقيمية شائعة.'
-        : 'Texte d’exemple chargé avec irrégularités typographiques courantes.'
-    );
-    setIsAIActive(false);
+  const handleTextChange = (text: string) => {
+    setOriginalText(text);
+    if (errorMessage) {
+      setErrorMessage(null);
+    }
+  };
+
+  const handleSaveFavoriteRequest = (text: string, category: 'correction' | 'style') => {
+    setTextToSave(text);
+    setFavoriteCategoryToSave(category);
+    setIsFavoritesOpen(true);
+  };
+
+  const handleSelectFavorite = (content: string, category: 'correction' | 'style') => {
+    if (category === 'correction') {
+      setActiveTab('correction');
+      setOriginalText(content);
+      const res = executeLocalTypographyClean(content);
+      setCleanedText(res.cleanedText);
+      setCorrections(res.corrections);
+    } else {
+      setActiveTab('styler');
+      setOriginalText(content);
+      setCleanedText(content);
+    }
   };
 
   const correctionsCount = {
@@ -236,13 +165,8 @@ export default function App() {
   };
 
   return (
-    <div
-      className={`flex flex-col h-[100dvh] w-full overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 ${
-        isArabic ? 'font-sans' : ''
-      }`}
-      dir={language === 'ar' ? 'rtl' : 'ltr'}
-    >
-      {/* 1. Top Bar Contract */}
+    <div className="flex flex-col h-[100dvh] w-full overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {/* 1. Barre de navigation supérieure */}
       <Header
         activeTab={activeTab}
         setActiveTab={(tab) => {
@@ -255,27 +179,27 @@ export default function App() {
         isDarkMode={isDarkMode}
         toggleDarkMode={() => setIsDarkMode(!isDarkMode)}
         onOpenExport={() => setIsExportOpen(true)}
-        language={language}
-        setLanguage={handleSetLanguage}
+        onOpenFavorites={() => setIsFavoritesOpen(true)}
       />
 
-      {/* 2. Main Workspace Body */}
+      {/* 2. Espace de travail principal */}
       <main className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
         {activeTab === 'correction' ? (
           <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
-            {/* Zone éditeur (split ou onglets) */}
+            {/* Zone éditeur (split ou onglets mobile) */}
             <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
               <EditorArea
                 originalText={originalText}
-                setOriginalText={setOriginalText}
+                setOriginalText={handleTextChange}
                 cleanedText={cleanedText}
                 setCleanedText={setCleanedText}
-                onInstantLocalClean={handleInstantLocalClean}
-                onAIDeepAnalyze={handleAIDeepAnalyze}
+                onCorrect={handleCorrect}
                 isAnalyzing={isAnalyzing}
-                onLoadSample={handleLoadSample}
-                language={language}
-                isArabic={isArabic}
+                errorMessage={errorMessage}
+                onDismissError={() => setErrorMessage(null)}
+                onFallbackLocalClean={handleFallbackLocalClean}
+                speech={speech}
+                onSaveFavorite={handleSaveFavoriteRequest}
               />
             </div>
 
@@ -288,8 +212,6 @@ export default function App() {
                 onApplyAll={handleApplyAll}
                 summary={summary}
                 isAI={isAIActive}
-                language={language}
-                isArabic={isArabic}
               />
             </div>
           </div>
@@ -297,34 +219,33 @@ export default function App() {
           /* Atelier de stylisation de paragraphes */
           <ParagraphStyler
             currentText={cleanedText || originalText}
-            language={language}
-            isArabic={isArabic}
+            speech={speech}
+            onSaveFavorite={handleSaveFavoriteRequest}
           />
         )}
       </main>
 
-      {/* 3. Metrics and Statistics Bar */}
+      {/* 3. Barre de métriques et statistiques avec graphiques D3 */}
       <MetricsBar
         text={cleanedText || originalText}
         correctionsCount={correctionsCount}
         isAIActive={isAIActive}
         executionTimeMs={executionTimeMs}
-        language={language}
-        isArabic={isArabic}
       />
 
-      {/* 4. Modals & Indicators */}
-      <TypoGuideModal
-        isOpen={isGuideOpen}
-        onClose={() => setIsGuideOpen(false)}
-        language={language}
-      />
+      {/* 4. Modales & Indicateurs */}
+      <TypoGuideModal isOpen={isGuideOpen} onClose={() => setIsGuideOpen(false)} />
       <ExportModal
         isOpen={isExportOpen}
         onClose={() => setIsExportOpen(false)}
         text={cleanedText || originalText}
-        language={language}
-        isArabic={isArabic}
+      />
+      <FavoritesModal
+        isOpen={isFavoritesOpen}
+        onClose={() => setIsFavoritesOpen(false)}
+        onSelectFavorite={handleSelectFavorite}
+        currentTextToSave={textToSave}
+        defaultCategory={favoriteCategoryToSave}
       />
       <OfflineIndicator />
     </div>

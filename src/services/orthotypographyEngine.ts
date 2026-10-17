@@ -98,7 +98,7 @@ const PLEONASMES: Array<[RegExp, string, string]> = [
 // Fautes de grammaire / orthographe courantes
 const FAUTES_COURANTES: Array<[RegExp, string, string]> = [
   [/\bcomme\s+m[eê]me\b/gi, 'quand même', 'La locution correcte est « quand même » et non « comme même ».'],
-  [/\bfaute\s+d['’]inattention\b/gi, 'faute d’inattention', 'Orthographe correcte avec un seul n initial'],
+  [/\bfaute\s+d['’]inattention\b/gi, 'faute d’inattention', 'Orthographe correcte avec un seul n initial.'],
   [/\bc['’]est\s+de\s+sa\s+faute\b/gi, 'c’est sa faute', 'Dites « c’est sa faute » ou « c’est de son fait » plutôt que « c’est de sa faute ».'],
   [/\bpar\s+contre\b/gi, 'en revanche', 'L’Académie française recommande « en revanche » ou « d’un autre côté » dans un registre soigné.'],
   [/\bmalgr[eé]\s+que\b/gi, 'bien que', '« Malgré que » ne s’emploie correctement qu’avec le verbe en avoir (« malgré qu’il en ait »). Préférez « bien que » suivi du subjonctif.'],
@@ -106,7 +106,27 @@ const FAUTES_COURANTES: Array<[RegExp, string, string]> = [
   [/\btout\s+[aà]\s+fait\b/gi, 'tout à fait', 'Accent obligatoire sur le « à » dans « tout à fait ».'],
   [/\b[aà]\s+nouveau\b/gi, 'de nouveau', '« À nouveau » signifie refaire d’une autre manière ; « de nouveau » signifie répéter à l’identique.'],
   [/\bchiffre\s+d['’]affaire\b/gi, 'chiffre d’affaires', 'Le chiffre d’affaires prend toujours un « s » à affaires.'],
-  [/\bcompte-rendu\b/gi, 'compte rendu', '« Compte rendu » s’écrit sans trait d’union (sauf forme rectifiée de 1990 qui l’admet).'],
+  [/\bcompte-rendu\b/gi, 'compte rendu', '« Compte rendu » s’écrit sans trait d’union.'],
+  [/\bpeut\s+etre\b/gi, 'peut-être', '« Peut-être » prend un trait d’union et un accent circonflexe.'],
+  [/\bparceque\b/gi, 'parce que', '« Parce que » s’écrit toujours en deux mots.'],
+  [/\bdeja\b/gi, 'déjà', '« Déjà » s’écrit avec accents aigu et grave.'],
+  [/\bbientot\b/gi, 'bientôt', '« Bientôt » prend un accent circonflexe sur le o.'],
+  [/\btres\b/g, 'très', '« Très » prend un accent grave.'],
+  [/\bapres\b/g, 'après', '« Après » prend un accent grave.'],
+  [/\bpres\s+de\b/gi, 'près de', '« Près de » prend un accent grave.'],
+  [/\bdes\s+que\b/gi, 'dès que', '« Dès que » prend un accent grave sur le dès.'],
+  [/\bgrace\s+[aà]\b/gi, 'grâce à', '« Grâce à » prend un accent circonflexe et un accent grave.'],
+  [/\bvis\s*[-–—]?\s*[aà]\s*[-–—]?\s*vis\b/gi, 'vis-à-vis', '« Vis-à-vis » s’écrit avec deux traits d’union et un accent sur le à.'],
+  [/\bc['’]est[- ]a[- ]dire\b/gi, 'c’est-à-dire', '« C’est-à-dire » prend des traits d’union et un accent grave.'],
+  [/\bpeu\s+[aà]\s+peu\b/gi, 'peu à peu', '« Peu à peu » prend un accent sur le à.'],
+  [/\bau\s+fur\s+et\s+[aà]\s+mesure\b/gi, 'au fur et à mesure', '« Au fur et à mesure » prend un accent sur le à.'],
+  [/\bquant\s+[aà]\b/gi, 'quant à', '« Quant à » prend un accent grave sur le à.'],
+  [/\bface\s+[aà]\b/gi, 'face à', '« Face à » prend un accent grave sur le à.'],
+  [/\bpret\s+[aà]\b/gi, 'prêt à', '« Prêt à » prend un accent circonflexe et un accent grave.'],
+  [/\bevenement(s?)\b/gi, 'événement$1', '« Événement » s’écrit avec accents aigus.'],
+  [/\bconnaitre\b/gi, 'connaître', '« Connaître » prend un accent circonflexe sur le i.'],
+  [/\bapparaitre\b/gi, 'apparaître', '« Apparaître » prend un accent circonflexe sur le i.'],
+  [/\bplutot\b/gi, 'plutôt', '« Plutôt » prend un accent circonflexe sur le o.'],
 ];
 
 // Abréviations courantes selon l'Imprimerie nationale
@@ -164,6 +184,58 @@ export function processOrthotypography(inputText: string): EngineResult {
       length: original.length,
       applied: true,
     });
+  }
+
+  // 0. Réduction des espaces multiples consécutifs
+  if (/[ \t]{2,}/.test(text)) {
+    text = text.replace(/[ \t]{2,}/g, ' ');
+    recordCorrection(
+      'orthotypographie',
+      'Espaces multiples',
+      '  ',
+      ' ',
+      'Les espaces multiples consécutifs doivent être réduits à une espace simple.',
+      'Lexique des règles typographiques'
+    );
+  }
+
+  // 0b. Suppression de l’espace indue avant la virgule et le point
+  if (/\s+([,\.])/.test(text)) {
+    text = text.replace(/\s+([,\.])/g, '$1');
+    recordCorrection(
+      'orthotypographie',
+      'Espace proscrite avant virgule ou point',
+      ' , ou .',
+      ', ou .',
+      'En typographie française, la ponctuation simple (virgule et point) est immédiatement accolée au mot qui la précède sans aucune espace.',
+      'Imprimerie nationale : « Le point et la virgule se collent au mot précédent. »'
+    );
+  }
+
+  // 0c. Espace manquante après la virgule
+  if (/,([^\s\d,\.])/g.test(text)) {
+    text = text.replace(/,([^\s\d,\.])/g, ', $1');
+    recordCorrection(
+      'orthotypographie',
+      'Espace obligatoire après virgule',
+      ',mot',
+      ', mot',
+      'Toute virgule doit être immédiatement suivie d’une espace.',
+      'Imprimerie nationale'
+    );
+  }
+
+  // 0d. Suppression des espaces superflues à l’intérieur des parenthèses
+  if (/\(\s+|\s+\)/.test(text)) {
+    text = text.replace(/\(\s+/g, '(').replace(/\s+\)/g, ')');
+    recordCorrection(
+      'orthotypographie',
+      'Espaces dans les parenthèses',
+      '( mot )',
+      '(mot)',
+      'Aucune espace ne doit être insérée à l’intérieur des parenthèses ouvrantes et fermantes.',
+      'Imprimerie nationale'
+    );
   }
 
   // 1. Remplacement des 3 points (...) par l'ellipse typographique (…)

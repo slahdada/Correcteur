@@ -131,6 +131,19 @@ export function processArabicOrthotypography(inputText: string): EngineResult {
     });
   }
 
+  // 0. اختزال الفراغات المتكررة
+  if (/[ \t]{2,}/.test(text)) {
+    text = text.replace(/[ \t]{2,}/g, ' ');
+    record(
+      'orthotypographie',
+      'فراغات متكررة',
+      '  ',
+      ' ',
+      'اختزال الفراغات المتعددة المتتالية إلى فراغ طباعي واحد.',
+      'أصول الرسم الطباعي'
+    );
+  }
+
   // 1. استبدال علامات الترقيم اللاتينية بنظيراتها العربية المعتمدة
   // علامة الاستفهام العربية ؟
   if (/\?/.test(text)) {

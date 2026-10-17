@@ -1,7 +1,6 @@
 import React from 'react';
-import { Sun, Moon, BookOpen, Share2, Sparkles, Feather, Globe } from 'lucide-react';
+import { Sun, Moon, BookOpen, Share2, Sparkles, Feather, Star } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
-import { AppLanguage, TRANSLATIONS } from '../services/i18n';
 
 interface HeaderProps {
   activeTab: 'correction' | 'styler' | 'guide';
@@ -9,8 +8,7 @@ interface HeaderProps {
   isDarkMode: boolean;
   toggleDarkMode: () => void;
   onOpenExport: () => void;
-  language: AppLanguage;
-  setLanguage: (lang: AppLanguage) => void;
+  onOpenFavorites: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -19,25 +17,22 @@ export const Header: React.FC<HeaderProps> = ({
   isDarkMode,
   toggleDarkMode,
   onOpenExport,
-  language,
-  setLanguage,
+  onOpenFavorites,
 }) => {
-  const t = TRANSLATIONS[language];
-
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md transition-colors" dir={language === 'ar' ? 'rtl' : 'ltr'}>
-      <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 md:gap-8 px-4 sm:px-6 h-14">
+    <header className="sticky top-0 z-40 w-full border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md transition-colors">
+      <div className="max-w-7xl mx-auto flex items-center justify-between gap-4 md:gap-8 px-4 sm:px-6 h-14">
         {/* Zone 1: Brand Wordmark (Single element) */}
         <div className="flex items-center gap-2.5 shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-600 to-indigo-800 flex items-center justify-center text-white shadow-xs">
-            <span className="font-serif font-bold text-xs tracking-tighter">{language === 'ar' ? '«ض»' : '«¶»'}</span>
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-600 to-indigo-800 flex items-center justify-center text-white shadow-sm shadow-indigo-500/20">
+            <span className="font-serif font-bold text-sm tracking-tighter">«¶»</span>
           </div>
           <button
             onClick={() => setActiveTab('correction')}
             className="text-left cursor-pointer group"
           >
             <span className="font-serif text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap block">
-              {t.appName}
+              TypoGraph
             </span>
           </button>
         </div>
@@ -54,7 +49,7 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <span className="flex items-center gap-1.5">
               <Feather className="w-3.5 h-3.5" />
-              <span>{t.correctionTab}</span>
+              <span>Correction & Orthotypo</span>
             </span>
           </button>
 
@@ -68,7 +63,7 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <span className="flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
-              <span>{t.stylerTab}</span>
+              <span>Stylisation de Paragraphes</span>
             </span>
           </button>
 
@@ -81,33 +76,33 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
           >
             <BookOpen className="w-3.5 h-3.5" />
-            <span>{t.guideTab}</span>
+            <span>Guide des Règles</span>
           </button>
         </nav>
 
         {/* Zone 3: Primary Action & Essential Utilities */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Language Switcher (FR / AR) */}
-          <button
-            onClick={() => setLanguage(language === 'fr' ? 'ar' : 'fr')}
-            title={language === 'fr' ? 'التحويل إلى اللغة العربية' : 'Passer au français'}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Globe className="w-3.5 h-3.5 text-indigo-500" />
-            <span>{language === 'fr' ? 'العربية' : 'Français'}</span>
-          </button>
-
+        <div className="flex items-center gap-2 shrink-0">
           {/* PWA Install Button */}
           <PWAInstallButton />
+
+          {/* Favoris Button */}
+          <button
+            onClick={onOpenFavorites}
+            title="Gérer ou réutiliser vos favoris"
+            className="flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/80 transition-all cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+            <span className="hidden sm:inline">Favoris</span>
+          </button>
 
           {/* Export / Share */}
           <button
             onClick={onOpenExport}
-            title={t.export}
+            title="Exporter ou copier le texte"
             className="flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/80 transition-all cursor-pointer whitespace-nowrap shrink-0"
           >
             <Share2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{t.export}</span>
+            <span className="hidden sm:inline">Exporter</span>
           </button>
 
           {/* Dark / Light Toggle */}
