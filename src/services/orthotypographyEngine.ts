@@ -29,144 +29,203 @@ export interface EngineResult {
   };
 }
 
+// Frontières de mots Unicode compatibles avec toutes les lettres accentuées françaises et traits d'union
+const FR_START = '(?<![a-zA-ZÀ-ÿœæŒÆ0-9_-])';
+const FR_END = '(?![a-zA-ZÀ-ÿœæŒÆ0-9_-])';
+
+function frWordRegex(pattern: string, flags = 'gi'): RegExp {
+  return new RegExp(`${FR_START}(?:${pattern})${FR_END}`, flags);
+}
+
 // Dictionnaire de ligatures françaises obligatoires
 const LIGATURES_OE: Array<[RegExp, string]> = [
-  [/\b(c)oeur(s?)\b/gi, '$1œur$2'],
-  [/\b(s)oeur(s?)\b/gi, '$1œur$2'],
-  [/\b(o)eil\b/gi, '$1œil'],
-  [/\b(o)euf(s?)\b/gi, '$1œuf$2'],
-  [/\b(m)oeurs\b/gi, '$1œurs'],
-  [/\b(n)oeud(s?)\b/gi, '$1œud$2'],
-  [/\b(v)oeu(x?)\b/gi, '$1œu$2'],
-  [/\b(o)euvre(s?)\b/gi, '$1œuvre$2'],
-  [/\b(m)anoeuvre(s?)\b/gi, '$1anœuvre$2'],
-  [/\b(c)hef[- ]d['’]oeuvres?\b/gi, 'chef-d’œuvre'],
-  [/\b(f)oetus\b/gi, '$1œtus'],
-  [/\b(o)edipe\b/gi, '$1edipe'],
-  [/\b(o)estrog[eè]nes?\b/gi, 'œstrogène'],
+  [frWordRegex('(c)oeur(s?)'), '$1œur$2'],
+  [frWordRegex('(s)oeur(s?)'), '$1œur$2'],
+  [frWordRegex('(o)eil'), '$1œil'],
+  [frWordRegex('(o)euf(s?)'), '$1œuf$2'],
+  [frWordRegex('(m)oeurs'), '$1œurs'],
+  [frWordRegex('(n)oeud(s?)'), '$1œud$2'],
+  [frWordRegex('(v)oeu(x?)'), '$1œu$2'],
+  [frWordRegex('(o)euvre(s?)'), '$1œuvre$2'],
+  [frWordRegex('(m)anoeuvre(s?)'), '$1anœuvre$2'],
+  [frWordRegex("(c)hef[- ]d['’]oeuvres?"), 'chef-d’œuvre'],
+  [frWordRegex('(f)oetus'), '$1œtus'],
+  [frWordRegex('(o)edipe'), '$1edipe'],
+  [frWordRegex('(o)estrog[eè]nes?'), 'œstrogène'],
 ];
 
 const LIGATURES_AE: Array<[RegExp, string]> = [
-  [/\bex[- ]aequo\b/gi, 'ex æquo'],
-  [/\bet[- ]caetera\b/gi, 'et cætera'],
-  [/\bcurriculum[- ]vitae\b/gi, 'curriculum vitæ'],
-  [/\blaetitia\b/gi, 'Lætitia'],
-  [/\btaenia\b/gi, 'tænia'],
+  [frWordRegex('ex[- ]aequo'), 'ex æquo'],
+  [frWordRegex('et[- ]caetera'), 'et cætera'],
+  [frWordRegex('curriculum[- ]vitae'), 'curriculum vitæ'],
+  [frWordRegex('laetitia'), 'Lætitia'],
+  [frWordRegex('taenia'), 'tænia'],
 ];
 
 // Dictionnaire de majuscules accentuées obligatoires
 const MAJUSCULES_ACCENTUEES: Array<[RegExp, string, string]> = [
-  [/(^|[.!?…»]\s+|^["«]\s*)A\s+la\s+fois\b/g, '$1À la fois', '« À » majuscule accentuée obligatoire'],
-  [/(^|[.!?…»]\s+|^["«]\s*)A\s+(l['’]époque|ce\s+moment|titre|présent|travers|vrai\s+dire|cause|défaut|peine|nouveau|partir|cet\s+égard)\b/g, '$1À $2', 'Préposition « À » en début de phrase'],
-  [/(^|[.!?…»]\s+|^["«]\s*)A\s+bient[oô]t\b/g, '$1À bientôt', 'Salutation « À bientôt » avec A accentué'],
-  [/(^|[.!?…»]\s+|^["«]\s*)A\s+demain\b/g, '$1À demain', 'Salutation « À demain » avec A accentué'],
-  [/(^|[.!?…»]\s+|^["«]\s*)Ca\s+(va|fait|alors|suffit|marche|semble|donne|permet|dépend)\b/g, '$1Ça $2', 'Pronom « Ça » avec cédille majuscule'],
-  [/(^|[.!?…»]\s+|^["«]\s*)C['’]etait\b/g, '$1C’était', '« C’était » avec E accentué'],
-  [/(^|[.!?…»]\s+|^["«]\s*)C['’]est-a-dire\b/g, '$1C’est-à-dire', '« C’est-à-dire » avec À accentué'],
-  [/(^|[.!?…»]\s+|^["«]\s*)Etre\b/g, '$1Être', 'Verbe « Être » avec accent circonflexe'],
-  [/(^|[.!?…»]\s+|^["«]\s*)Etat(s?)\b/g, '$1État$2', 'Nom « État » avec E majuscule accent aigu'],
-  [/(^|[.!?…»]\s+|^["«]\s*)Etats-Unis\b/g, '$1États-Unis', 'Nom propre « États-Unis » avec accent'],
-  [/(^|[.!?…»]\s+|^["«]\s*)Eglise(s?)\b/g, '$1Église$2', 'Nom « Église » avec accent aigu'],
-  [/(^|[.!?…»]\s+|^["«]\s*)Ecole(s?)\b/g, '$1École$2', 'Nom « École » avec accent aigu'],
-  [/(^|[.!?…»]\s+|^["«]\s*)Equipe(s?)\b/g, '$1Équipe$2', 'Nom « Équipe » avec accent aigu'],
-  [/(^|[.!?…»]\s+|^["«]\s*)Evenement(s?)\b/g, '$1Événement$2', 'Nom « Événement » avec accent aigu'],
-  [/(^|[.!?…»]\s+|^["«]\s*)Epoque(s?)\b/g, '$1Époque$2', 'Nom « Époque » avec accent aigu'],
-  [/(^|[.!?…»]\s+|^["«]\s*)Etude(s?)\b/g, '$1Étude$2', 'Nom « Étude » avec accent aigu'],
-  [/(^|[.!?…»]\s+|^["«]\s*)Edition(s?)\b/g, '$1Édition$2', 'Nom « Édition » avec accent aigu'],
-  [/(^|[.!?…»]\s+|^["«]\s*)Element(s?)\b/g, '$1Élément$2', 'Nom « Élément » avec accents'],
-  [/(^|[.!?…»]\s+|^["«]\s*)Ile(s?)\b/g, '$1Île$2', 'Nom « Île » avec accent circonflexe'],
-  [/(^|[.!?…»]\s+|^["«]\s*)Ou\s+(en\s+est|se\s+trouve|sont|allez|va|allez-vous|vas-tu|est)\b/g, '$1Où $2', 'Adverbe de lieu interrogatif « Où »'],
+  [/(^|[.!?…»]\s+|^["«]\s*)A\s+la\s+fois(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1À la fois', '« À » majuscule accentuée obligatoire'],
+  [/(^|[.!?…»]\s+|^["«]\s*)A\s+(l['’]époque|ce\s+moment|titre|présent|travers|vrai\s+dire|cause|défaut|peine|nouveau|partir|cet\s+égard)(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1À $2', 'Préposition « À » en début de phrase'],
+  [/(^|[.!?…»]\s+|^["«]\s*)A\s+bient[oô]t(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1À bientôt', 'Salutation « À bientôt » avec A accentué'],
+  [/(^|[.!?…»]\s+|^["«]\s*)A\s+demain(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1À demain', 'Salutation « À demain » avec A accentué'],
+  [/(^|[.!?…»]\s+|^["«]\s*)Ca\s+(va|fait|alors|suffit|marche|semble|donne|permet|dépend)(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1Ça $2', 'Pronom « Ça » avec cédille majuscule'],
+  [/(^|[.!?…»]\s+|^["«]\s*)C['’]etait(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1C’était', '« C’était » avec E accentué'],
+  [/(^|[.!?…»]\s+|^["«]\s*)C['’]est-a-dire(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1C’est-à-dire', '« C’est-à-dire » avec À accentué'],
+  [/(^|[.!?…»]\s+|^["«]\s*)Etre(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1Être', 'Verbe « Être » avec accent circonflexe'],
+  [/(^|[.!?…»]\s+|^["«]\s*)Etat(s?)(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1État$2', 'Nom « État » avec E majuscule accent aigu'],
+  [/(^|[.!?…»]\s+|^["«]\s*)Etats-Unis(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1États-Unis', 'Nom propre « États-Unis » avec accent'],
+  [/(^|[.!?…»]\s+|^["«]\s*)Eglise(s?)(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1Église$2', 'Nom « Église » avec accent aigu'],
+  [/(^|[.!?…»]\s+|^["«]\s*)Ecole(s?)(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1École$2', 'Nom « École » avec accent aigu'],
+  [/(^|[.!?…»]\s+|^["«]\s*)Equipe(s?)(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1Équipe$2', 'Nom « Équipe » avec accent aigu'],
+  [/(^|[.!?…»]\s+|^["«]\s*)Evenement(s?)(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1Événement$2', 'Nom « Événement » avec accent aigu'],
+  [/(^|[.!?…»]\s+|^["«]\s*)Epoque(s?)(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1Époque$2', 'Nom « Époque » avec accent aigu'],
+  [/(^|[.!?…»]\s+|^["«]\s*)Etude(s?)(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1Étude$2', 'Nom « Étude » avec accent aigu'],
+  [/(^|[.!?…»]\s+|^["«]\s*)Edition(s?)(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1Édition$2', 'Nom « Édition » avec accent aigu'],
+  [/(^|[.!?…»]\s+|^["«]\s*)Element(s?)(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1Élément$2', 'Nom « Élément » avec accents'],
+  [/(^|[.!?…»]\s+|^["«]\s*)Ile(s?)(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1Île$2', 'Nom « Île » avec accent circonflexe'],
+  [/(^|[.!?…»]\s+|^["«]\s*)Ou\s+(en\s+est|se\s+trouve|sont|allez|va|allez-vous|vas-tu|est)(?![a-zA-ZÀ-ÿœæŒÆ])/g, '$1Où $2', 'Adverbe de lieu interrogatif « Où »'],
 ];
 
-// Pléonasmes fréquents à corriger ou signaler
+// Pléonasmes fréquents à corriger
 const PLEONASMES: Array<[RegExp, string, string]> = [
-  [/\bmonter\s+en\s+haut\b/gi, 'monter', '« Monter en haut » est un pléonasme vicieux : monter suffit.'],
-  [/\bdescendre\s+en\s+bas\b/gi, 'descendre', '« Descendre en bas » est un pléonasme : descendre suffit.'],
-  [/\breculer\s+en\s+arri[eè]re\b/gi, 'reculer', '« Reculer en arrière » est un pléonasme : reculer indique déjà la direction.'],
-  [/\bavancer\s+en\s+avant\b/gi, 'avancer', '« Avancer en avant » est redondant.'],
-  [/\bau\s+jour\s+d['’]aujourd['’]hui\b/gi, 'aujourd’hui', '« Au jour d’aujourd’hui » est une lourdeur pléonastique : préférez « aujourd’hui » ou « de nos jours ».'],
-  [/\bvoire\s+m[eê]me\b/gi, 'voire', '« Voire même » est un pléonasme : « voire » signifie déjà « et même ».'],
-  [/\bhasard\s+impr[eé]vu\b/gi, 'hasard', 'Le hasard est par nature imprévu.'],
-  [/\bpanac[eé]e\s+universelle\b/gi, 'panacée', 'Une panacée guérit par définition tous les maux.'],
-  [/\bcollaborer\s+ensemble\b/gi, 'collaborer', 'Collaborer signifie déjà travailler ensemble.'],
-  [/\bpr[eé]voir\s+[aà]\s+l['’]avance\b/gi, 'prévoir', 'Prévoir signifie par étymologie voir à l’avance.'],
-  [/\br[eé]p[eé]ter\s+deux\s+fois\b/gi, 'répéter', 'Répéter suffit pour exprimer une seconde occurrence.'],
-  [/\bcomparer\s+entre\s+eux\b/gi, 'comparer', 'Comparer s’effectue nécessairement entre plusieurs éléments.'],
+  [frWordRegex('monter\\s+en\\s+haut'), 'monter', '« Monter en haut » est un pléonasme : monter suffit.'],
+  [frWordRegex('descendre\\s+en\\s+bas'), 'descendre', '« Descendre en bas » est un pléonasme : descendre suffit.'],
+  [frWordRegex('reculer\\s+en\\s+arri[eè]re'), 'reculer', '« Reculer en arrière » est un pléonasme : reculer indique déjà la direction.'],
+  [frWordRegex('avancer\\s+en\\s+avant'), 'avancer', '« Avancer en avant » est redondant.'],
+  [frWordRegex("au\\s+jour\\s+d['’]aujourd['’]hui"), 'aujourd’hui', '« Au jour d’aujourd’hui » est une lourdeur pléonastique : préférez « aujourd’hui ».'],
+  [frWordRegex('voire\\s+m[eê]me'), 'voire', '« Voire même » est un pléonasme : « voire » signifie déjà « et même ».'],
+  [frWordRegex('hasard\\s+impr[eé]vu'), 'hasard', 'Le hasard est par nature imprévu.'],
+  [frWordRegex('panac[eé]e\\s+universelle'), 'panacée', 'Une panacée guérit par définition tous les maux.'],
+  [frWordRegex('collaborer\\s+ensemble'), 'collaborer', 'Collaborer signifie déjà travailler ensemble.'],
+  [frWordRegex("pr[eé]voir\\s+[aà]\\s+l['’]avance"), 'prévoir', 'Prévoir signifie par étymologie voir à l’avance.'],
+  [frWordRegex('r[eé]p[eé]ter\\s+deux\\s+fois'), 'répéter', 'Répéter suffit pour exprimer une seconde occurrence.'],
+  [frWordRegex('comparer\\s+entre\\s+eux'), 'comparer', 'Comparer s’effectue nécessairement entre plusieurs éléments.'],
 ];
 
 // Fautes de grammaire / usage courantes
 const FAUTES_COURANTES: Array<[RegExp, string, string]> = [
-  [/\bcomme\s+m[eê]me\b/gi, 'quand même', 'La locution correcte est « quand même » et non « comme même ».'],
-  [/\bfaute\s+d['’]innattention\b/gi, 'faute d’inattention', 'Orthographe correcte avec un seul « n » après le préfixe « in- ».'],
-  [/\bc['’]est\s+de\s+sa\s+faute\b/gi, 'c’est sa faute', 'Dites « c’est sa faute » ou « c’est de son fait » plutôt que « c’est de sa faute ».'],
-  [/\bpar\s+contre\b/gi, 'en revanche', 'L’Académie française recommande « en revanche » ou « d’un autre côté » dans un registre soigné.'],
-  [/\bmalgr[eé]\s+que\b/gi, 'bien que', '« Malgré que » est déconseillé. Préférez « bien que » suivi du subjonctif.'],
-  [/\bautour\s+de\s+(\d+)\s+heures?\b/gi, 'vers $1 heures', '« Autour de » s’applique à l’espace physique, « vers » au temps.'],
-  [/\btout\s+a\s+fait\b/gi, 'tout à fait', 'Accent grave obligatoire sur la préposition « à » dans « tout à fait ».'],
-  [/\bc['’]est[- ]a[- ]dire\b/gi, 'c’est-à-dire', '« C’est-à-dire » s’écrit avec des traits d’union et un accent grave sur « à ».'],
-  [/\bpeut\s+[eê]tre\s+que\b/gi, 'peut-être que', 'L’adverbe « peut-être » prend un trait d’union lorsqu’il précède « que ».'],
-  [/\bquelque\s+soit\b/gi, 'quel que soit', 'Devant le verbe être au subjonctif, « quel que » s’écrit en deux mots.'],
-  [/\bquelques\s+soient\b/gi, 'quels que soient', 'Devant le verbe être au subjonctif, « quels que » s’écrit en deux mots.'],
-  [/\bchiffre\s+d['’]affaire\b/gi, 'chiffre d’affaires', 'Le chiffre d’affaires prend toujours un « s » à affaires.'],
-  [/\bsa\s+(va|marche|fonctionne|fait|suffit|dépend|permet|change|commence|continue|semble|donne|coûte|prend)\b/gi, 'ça $1', 'Devant un verbe, il faut employer le pronom démonstratif « ça » (cela) et non l’adjectif possessif « sa ».'],
-  [/\b(commencer|continuer|aider|apprendre|chercher|hésiter|réussir|tendre|obliger|inviter|autoriser|penser|veiller|servir|prêt|prête|prêts|prêtes)\s+a\s+([a-zàâäéèêëîïôöùûüçœ]+er)\b/gi, '$1 à $2', 'Devant un verbe à l’infinitif, on emploie la préposition « à » avec un accent grave (et non le verbe avoir « a »).'],
+  [frWordRegex('comme\\s+m[eê]me'), 'quand même', 'La locution correcte est « quand même » et non « comme même ».'],
+  [frWordRegex("faute\\s+d['’]innattention"), 'faute d’inattention', 'Orthographe correcte avec un seul « n » après le préfixe « in- ».'],
+  [frWordRegex("c['’]est\\s+de\\s+sa\\s+faute"), 'c’est sa faute', 'Dites « c’est sa faute » ou « c’est de son fait » plutôt que « c’est de sa faute ».'],
+  [frWordRegex('malgr[eé]\\s+que'), 'bien que', '« Malgré que » est déconseillé. Préférez « bien que » suivi du subjonctif.'],
+  [frWordRegex('autour\\s+de\\s+(\\d+)\\s+heures?'), 'vers $1 heures', '« Autour de » s’applique à l’espace physique, « vers » au temps.'],
+  [frWordRegex('tout\\s+a\\s+fait'), 'tout à fait', 'Accent grave obligatoire sur la préposition « à » dans « tout à fait ».'],
+  [frWordRegex("c['’]est[- ]a[- ]dire"), 'c’est-à-dire', '« C’est-à-dire » s’écrit avec des traits d’union et un accent grave sur « à ».'],
+  [frWordRegex('peut\\s+[eê]tre\\s+que'), 'peut-être que', 'L’adverbe « peut-être » prend un trait d’union lorsqu’il précède « que ».'],
+  [frWordRegex('quelque\\s+soit'), 'quel que soit', 'Devant le verbe être au subjonctif, « quel que » s’écrit en deux mots.'],
+  [frWordRegex('quelques\\s+soient'), 'quels que soient', 'Devant le verbe être au subjonctif, « quels que » s’écrit en deux mots.'],
+  [frWordRegex("chiffre\\s+d['’]affaire"), 'chiffre d’affaires', 'Le chiffre d’affaires prend toujours un « s » à affaires.'],
+  [frWordRegex('sa\\s+(va|marche|fonctionne|fait|suffit|dépend|permet|change|commence|continue|semble|donne|coûte|prend)'), 'ça $1', 'Devant un verbe, il faut employer le pronom démonstratif « ça » (cela) et non l’adjectif possessif « sa ».'],
+  [frWordRegex('(commencer|continuer|aider|apprendre|chercher|hésiter|réussir|tendre|obliger|inviter|autoriser|penser|veiller|servir|prêt|prête|prêts|prêtes)\\s+a\\s+([a-zàâäéèêëîïôöùûüçœ]+er)'), '$1 à $2', 'Devant un verbe à l’infinitif, on emploie la préposition « à » avec un accent grave (et non le verbe avoir « a »).'],
 ];
 
 // Fautes d'orthographe lexicale fréquentes
 const ORTHOGRAPHE_LEXICALE: Array<[RegExp, string, string]> = [
-  [/\blanguage(s?)\b/gi, 'langage$1', 'En français, « langage » s’écrit sans « u » après le « g » (contrairement à l’anglais).'],
-  [/\bconnection(s?)\b/gi, 'connexion$1', 'En français, « connexion » s’écrit avec un « x » et non « ct ».'],
-  [/\bd[eé]veloper\b/gi, 'développer', 'Le verbe « développer » prend deux « p ».'],
-  [/\bd[eé]velopement\b/gi, 'développement', 'Le nom « développement » prend deux « p ».'],
-  [/\bacceuil\b/gi, 'accueil', 'Après le « c », on écrit « uei » (« accueil ») pour conserver le son [k].'],
-  [/\bacceuillir\b/gi, 'accueillir', 'Le verbe « accueillir » s’écrit avec « uei ».'],
-  [/\bparmis\b/gi, 'parmi', 'La préposition « parmi » est invariable et ne prend jamais de « s » final.'],
-  [/\bmalgr[eé]s\b/gi, 'malgré', 'La préposition « malgré » est invariable et ne prend jamais de « s » final.'],
-  [/\btoujour\b/gi, 'toujours', 'L’adverbe « toujours » prend toujours un « s » final.'],
-  [/\bplusieur\b/gi, 'plusieurs', 'Le déterminant indéfini « plusieurs » prend toujours un « s » final.'],
-  [/\bdiscour\b/gi, 'discours', 'Le nom « discours » prend toujours un « s » final au singulier comme au pluriel.'],
-  [/\bprobl[eé]me(s?)\b/gi, 'problème$1', 'Le nom « problème » s’écrit avec un accent grave (« è »).'],
-  [/\bprobleme(s?)\b/gi, 'problème$1', 'Le nom « problème » s’écrit avec un accent grave (« è »).'],
-  [/\bsyst[eé]me(s?)\b/gi, 'système$1', 'Le nom « système » s’écrit avec un accent grave (« è »).'],
-  [/\bsysteme(s?)\b/gi, 'système$1', 'Le nom « système » s’écrit avec un accent grave (« è »).'],
-  [/\bmod[eé]le(s?)\b/gi, 'modèle$1', 'Le nom « modèle » s’écrit avec un accent grave (« è »).'],
-  [/\bmodele(s?)\b/gi, 'modèle$1', 'Le nom « modèle » s’écrit avec un accent grave (« è »).'],
-  [/\br[eé]gle(s?)\b/gi, 'règle$1', 'Le nom « règle » s’écrit avec un accent grave (« è »).'],
-  [/\bd[eè]ja\b/gi, 'déjà', 'L’adverbe « déjà » prend un accent aigu sur le « é » et un accent grave sur le « à ».'],
-  [/\bdeja\b/gi, 'déjà', 'L’adverbe « déjà » prend un accent aigu sur le « é » et un accent grave sur le « à ».'],
-  [/\btr[eé]s\b/gi, 'très', 'L’adverbe « très » s’écrit avec un accent grave (« è »).'],
-  [/\btres\b/gi, 'très', 'L’adverbe « très » s’écrit avec un accent grave (« è »).'],
-  [/\bapr[eé]s\b/gi, 'après', 'La préposition « après » s’écrit avec un accent grave (« è »).'],
-  [/\bapres\b/gi, 'après', 'La préposition « après » s’écrit avec un accent grave (« è »).'],
-  [/\bbientot\b/gi, 'bientôt', 'L’adverbe « bientôt » prend un accent circonflexe sur le « ô ».'],
-  [/\bplutot\b/gi, 'plutôt', 'L’adverbe « plutôt » prend un accent circonflexe sur le « ô ».'],
-  [/\bmeme(s?)\b/gi, 'même$1', 'Le mot « même » prend un accent circonflexe sur le premier « e ».'],
-  [/\betre\b/gi, 'être', 'Le verbe « être » prend un accent circonflexe sur le premier « e ».'],
-  [/\bint[eéè]ret(s?)\b/gi, 'intérêt$1', 'Le nom « intérêt » s’écrit avec un accent aigu puis un accent circonflexe (« intérêt »).'],
-  [/\binteret(s?)\b/gi, 'intérêt$1', 'Le nom « intérêt » s’écrit avec un accent aigu puis un accent circonflexe (« intérêt »).'],
+  [frWordRegex('language(s?)'), 'langage$1', 'En français, « langage » s’écrit sans « u » après le « g » (contrairement à l’anglais).'],
+  [frWordRegex('connection(s?)'), 'connexion$1', 'En français, « connexion » s’écrit avec un « x » et non « ct ».'],
+  [frWordRegex('d[eé]veloper'), 'développer', 'Le verbe « développer » prend deux « p ».'],
+  [frWordRegex('d[eé]velopement'), 'développement', 'Le nom « développement » prend deux « p ».'],
+  [frWordRegex('acceuil'), 'accueil', 'Après le « c », on écrit « uei » (« accueil ») pour conserver le son [k].'],
+  [frWordRegex('acceuillir'), 'accueillir', 'Le verbe « accueillir » s’écrit avec « uei ».'],
+  [frWordRegex('parmis'), 'parmi', 'La préposition « parmi » est invariable et ne prend jamais de « s » final.'],
+  [frWordRegex('malgr[eé]s'), 'malgré', 'La préposition « malgré » est invariable et ne prend jamais de « s » final.'],
+  [frWordRegex('toujour'), 'toujours', 'L’adverbe « toujours » prend toujours un « s » final.'],
+  [frWordRegex('plusieur'), 'plusieurs', 'Le déterminant indéfini « plusieurs » prend toujours un « s » final.'],
+  [frWordRegex('discour'), 'discours', 'Le nom « discours » prend toujours un « s » final au singulier comme au pluriel.'],
+  [frWordRegex('probl[eé]me(s?)'), 'problème$1', 'Le nom « problème » s’écrit avec un accent grave (« è »).'],
+  [frWordRegex('probleme(s?)'), 'problème$1', 'Le nom « problème » s’écrit avec un accent grave (« è »).'],
+  [frWordRegex('syst[eé]me(s?)'), 'système$1', 'Le nom « système » s’écrit avec un accent grave (« è »).'],
+  [frWordRegex('systeme(s?)'), 'système$1', 'Le nom « système » s’écrit avec un accent grave (« è »).'],
+  [frWordRegex('mod[eé]le(s?)'), 'modèle$1', 'Le nom « modèle » s’écrit avec un accent grave (« è »).'],
+  [frWordRegex('modele(s?)'), 'modèle$1', 'Le nom « modèle » s’écrit avec un accent grave (« è »).'],
+  [frWordRegex('r[eé]gle(s?)'), 'règle$1', 'Le nom « règle » s’écrit avec un accent grave (« è »).'],
+  [frWordRegex('d[eè]ja'), 'déjà', 'L’adverbe « déjà » prend un accent aigu sur le « é » et un accent grave sur le « à ».'],
+  [frWordRegex('deja'), 'déjà', 'L’adverbe « déjà » prend un accent aigu sur le « é » et un accent grave sur le « à ».'],
+  [frWordRegex('tr[eé]s'), 'très', 'L’adverbe « très » s’écrit avec un accent grave (« è »).'],
+  [frWordRegex('tres'), 'très', 'L’adverbe « très » s’écrit avec un accent grave (« è »).'],
+  [frWordRegex('apr[eé]s'), 'après', 'La préposition « après » s’écrit avec un accent grave (« è »).'],
+  [frWordRegex('apres'), 'après', 'La préposition « après » s’écrit avec un accent grave (« è »).'],
+  [frWordRegex('bientot'), 'bientôt', 'L’adverbe « bientôt » prend un accent circonflexe sur le « ô ».'],
+  [frWordRegex('plutot'), 'plutôt', 'L’adverbe « plutôt » prend un accent circonflexe sur le « ô ».'],
+  [frWordRegex('meme(s?)'), 'même$1', 'Le mot « même » prend un accent circonflexe sur le premier « e ».'],
+  [frWordRegex('etre'), 'être', 'Le verbe « être » prend un accent circonflexe sur le premier « e ».'],
+  [frWordRegex('int[eéè]ret(s?)'), 'intérêt$1', 'Le nom « intérêt » s’écrit avec un accent aigu puis un accent circonflexe (« intérêt »).'],
+  [frWordRegex('interet(s?)'), 'intérêt$1', 'Le nom « intérêt » s’écrit avec un accent aigu puis un accent circonflexe (« intérêt »).'],
+  [frWordRegex('chateaux'), 'châteaux', 'Le nom « châteaux » prend un accent circonflexe sur le « â ».'],
+  [frWordRegex('chateau'), 'château', 'Le nom « château » prend un accent circonflexe sur le « â ».'],
+  [frWordRegex('hopital'), 'hôpital', 'Le nom « hôpital » prend un accent circonflexe sur le « ô ».'],
+  [frWordRegex('hopitaux'), 'hôpitaux', 'Le nom « hôpitaux » prend un accent circonflexe sur le « ô ».'],
+  [frWordRegex('reunion(s?)'), 'réunion$1', 'Le nom « réunion » prend un accent aigu sur le « é ».'],
+  [frWordRegex('resultat(s?)'), 'résultat$1', 'Le nom « résultat » prend un accent aigu sur le « é ».'],
+  [frWordRegex('qualite(s?)'), 'qualité$1', 'Le nom « qualité » prend un accent aigu sur le « é » final.'],
+  [frWordRegex('quantite(s?)'), 'quantité$1', 'Le nom « quantité » prend un accent aigu sur le « é » final.'],
+  [frWordRegex('societe(s?)'), 'société$1', 'Le nom « société » s’écrit avec deux accents aigus (« société »).'],
+  [frWordRegex('activite(s?)'), 'activité$1', 'Le nom « activité » prend un accent aigu sur le « é » final.'],
+  [frWordRegex('delai(s?)'), 'délai$1', 'Le nom « délai » prend un accent aigu sur le « é ».'],
+  [frWordRegex('periode(s?)'), 'période$1', 'Le nom « période » prend un accent aigu sur le « é ».'],
+  [frWordRegex('decision(s?)'), 'décision$1', 'Le nom « décision » prend un accent aigu sur le « é ».'],
+  [frWordRegex('reponse(s?)'), 'réponse$1', 'Le nom « réponse » prend un accent aigu sur le « é ».'],
+  [frWordRegex('equipe(s?)'), 'équipe$1', 'Le nom « équipe » prend un accent aigu sur le « é ».'],
+  [frWordRegex('etude(s?)'), 'étude$1', 'Le nom « étude » prend un accent aigu sur le « é ».'],
+  [frWordRegex('etape(s?)'), 'étape$1', 'Le nom « étape » prend un accent aigu sur le « é ».'],
+  [frWordRegex('methode(s?)'), 'méthode$1', 'Le nom « méthode » prend un accent aigu sur le « é ».'],
+  [frWordRegex('experience(s?)'), 'expérience$1', 'Le nom « expérience » prend un accent aigu sur le « é ».'],
+  [frWordRegex('difference(s?)'), 'différence$1', 'Le nom « différence » prend un accent aigu sur le « é ».'],
+  [frWordRegex('different(e?s?)'), 'différent$1', 'L’adjectif « différent » prend un accent aigu sur le « é ».'],
+  [frWordRegex('general(e?s?)'), 'général$1', 'L’adjectif « général » s’écrit avec deux accents aigus.'],
+  [frWordRegex('necessaire(s?)'), 'nécessaire$1', 'L’adjectif « nécessaire » prend un accent aigu sur le premier « é ».'],
+  [frWordRegex('succ[eé]s'), 'succès', 'Le nom « succès » s’écrit avec un accent grave (« è »).'],
+  [frWordRegex('succes'), 'succès', 'Le nom « succès » s’écrit avec un accent grave (« è »).'],
 ];
+
+// Noms courants pour l'accord en nombre après un déterminant pluriel
+const COMMON_SINGULAR_NOUNS =
+  'résultat|document|dossier|client|vente|achat|projet|service|équipe|méthode|méthodologie|problème|problématique|solution|objectif|délai|réunion|étude|étape|élément|action|mesure|décision|question|réponse|information|donnée|erreur|faute|règle|phrase|mot|texte|paragraphe|chapitre|article|livre|page| rapport|bilan|compte|chiffre|taux|coût|budget|dépense|recette|produit|offre|demande|marché|entreprise|société|organisme|établissement|école|université|étudiant|élève|professeur|enseignant|employé|collaborateur|salarié|cadre|dirigeant|responsable|directeur|membre|partenaire|fournisseur|utilisateur|usager|citoyen|personne|individu|enfant|parent|ami|collègue|voisin|jour|journée|semaine|mois|année|heure|minute|seconde|moment|période|époque|siècle|lieu|endroit|ville|région|pays|état|route|rue|chemin|place|maison|bâtiment|bureau|salle|table|chaise|porte|fenêtre|voiture|train|avion|ordinateur|téléphone|écran|fichier|message|courriel|lettre|note|idée|opinion|avis|conseil|exemple|modèle|système|processus|procédure|outil|moyen|façon|manière|raison|cause|conséquence|effet|impact|avantage|inconvénient|risque|difficulté|obstacle|effort|progrès|changement|modification|amélioration|augmentation|diminution|baisse|hausse|part|partie|point|aspect|sujet|thème|domaine|secteur|activité|tâche|mission|rôle|fonction|poste|contrat|accord|convention|loi|décret|norme|critère|condition|besoin|attente|souhait|intérêt|valeur|qualité|quantité|capacité|compétence|connaissance|expérience|activité|événement|situation|circonstance|occasion|opportunité';
+
+const FEMININE_NOUN_SET = new Set([
+  'vente', 'ventes', 'équipe', 'équipes', 'méthode', 'méthodes', 'méthodologie', 'méthodologies',
+  'problématique', 'problématiques', 'solution', 'solutions', 'réunion', 'réunions', 'étude', 'études',
+  'étape', 'étapes', 'action', 'actions', 'mesure', 'mesures', 'décision', 'décisions', 'question', 'questions',
+  'réponse', 'réponses', 'information', 'informations', 'donnée', 'données', 'erreur', 'erreurs',
+  'faute', 'fautes', 'règle', 'règles', 'phrase', 'phrases', 'page', 'pages', 'dépense', 'dépenses',
+  'recette', 'recettes', 'offre', 'offres', 'demande', 'demandes', 'entreprise', 'entreprises',
+  'société', 'sociétés', 'école', 'écoles', 'université', 'universités', 'personne', 'personnes',
+  'journée', 'journées', 'semaine', 'semaines', 'année', 'années', 'heure', 'heures', 'minute', 'minutes',
+  'seconde', 'secondes', 'période', 'périodes', 'époque', 'époques', 'ville', 'villes', 'région', 'régions',
+  'route', 'routes', 'rue', 'rues', 'place', 'places', 'maison', 'maisons', 'salle', 'salles',
+  'table', 'tables', 'chaise', 'chaises', 'porte', 'portes', 'fenêtre', 'fenêtres', 'voiture', 'voitures',
+  'lettre', 'lettres', 'note', 'notes', 'idée', 'idées', 'opinion', 'opinions', 'procédure', 'procédures',
+  'façon', 'façons', 'manière', 'manières', 'raison', 'raisons', 'cause', 'causes', 'conséquence', 'conséquences',
+  'difficulté', 'difficultés', 'modification', 'modifications', 'amélioration', 'améliorations',
+  'augmentation', 'augmentations', 'diminution', 'diminutions', 'baisse', 'baisses', 'hausse', 'hausses',
+  'part', 'parts', 'partie', 'parties', 'activité', 'activités', 'tâche', 'tâches', 'mission', 'missions',
+  'fonction', 'fonctions', 'convention', 'conventions', 'loi', 'lois', 'norme', 'normes', 'condition', 'conditions',
+  'attente', 'attentes', 'valeur', 'valeurs', 'qualité', 'qualités', 'quantité', 'quantités', 'capacité', 'capacités',
+  'compétence', 'compétences', 'connaissance', 'connaissances', 'expérience', 'expériences',
+  'situation', 'situations', 'circonstance', 'circonstances', 'occasion', 'occasions', 'opportunité', 'opportunités',
+]);
 
 // Abréviations courantes selon l'Imprimerie nationale
 const ABREVIATIONS: Array<[RegExp, string, string]> = [
-  [/\bMr\.?\s+/g, 'M. ', 'En français, l’abréviation de « Monsieur » est « M. » (« Mr » est l’abréviation anglaise de Mister).'],
-  [/\bMrs\.?\s+/g, 'Mme ', 'L’abréviation de « Madame » est « Mme » sans point abréviatif.'],
-  [/\bMme\.\s+/g, 'Mme ', '« Mme » ne prend pas de point abréviatif car la dernière lettre du mot abrégé est présente.'],
-  [/\bMlle\.\s+/g, 'Mlle ', '« Mlle » s’écrit sans point abréviatif.'],
-  [/\bDr\.\s+/g, 'Dr ', '« Dr » s’écrit sans point abréviatif en français.'],
-  [/\bMe\.\s+/g, 'Me ', '« Me » (Maître) s’écrit sans point abréviatif.'],
-  [/\bno\s+(\d+)/gi, 'n°\u00A0$1', 'Abréviation de « numéro » : « n° » suivi d’une espace insécable.'],
-  [/\bN[oO]\.?\s*(\d+)/g, 'N°\u00A0$1', 'Majuscule : « N° » avec signe degré et espace insécable.'],
-  [/\b1(er|ère)\b/g, '1er', 'Ordinal : 1er (premier)'],
-  [/\b2(ème|eme)\b/gi, '2e', 'L’Imprimerie nationale proscrit « 2ème » au profit de « 2e ».'],
-  [/\b3(ème|eme)\b/gi, '3e', 'L’abréviation académique de troisième est « 3e » et non « 3ème ».'],
-  [/\b4(ème|eme)\b/gi, '4e', 'L’abréviation académique de quatrième est « 4e ».'],
+  [new RegExp(`${FR_START}Mr\\.?\\s+`, 'g'), 'M. ', 'En français, l’abréviation de « Monsieur » est « M. » (« Mr » est l’abréviation anglaise de Mister).'],
+  [new RegExp(`${FR_START}Mrs\\.?\\s+`, 'g'), 'Mme ', 'L’abréviation de « Madame » est « Mme » sans point abréviatif.'],
+  [new RegExp(`${FR_START}Mme\\.\\s+`, 'g'), 'Mme ', '« Mme » ne prend pas de point abréviatif car la dernière lettre du mot abrégé est présente.'],
+  [new RegExp(`${FR_START}Mlle\\.\\s+`, 'g'), 'Mlle ', '« Mlle » s’écrit sans point abréviatif.'],
+  [new RegExp(`${FR_START}Dr\\.\\s+`, 'g'), 'Dr ', '« Dr » s’écrit sans point abréviatif en français.'],
+  [new RegExp(`${FR_START}Me\\.\\s+`, 'g'), 'Me ', '« Me » (Maître) s’écrit sans point abréviatif.'],
+  [frWordRegex('no\\s+(\\d+)'), 'n°\u00A0$1', 'Abréviation de « numéro » : « n° » suivi d’une espace insécable.'],
+  [new RegExp(`${FR_START}N[oO]\\.?\\s*(\\d+)${FR_END}`, 'g'), 'N°\u00A0$1', 'Majuscule : « N° » avec signe degré et espace insécable.'],
+  [frWordRegex('1(er|ère)', 'g'), '1er', 'Ordinal : 1er (premier)'],
+  [frWordRegex('2(ème|eme)'), '2e', 'L’Imprimerie nationale proscrit « 2ème » au profit de « 2e ».'],
+  [frWordRegex('3(ème|eme)'), '3e', 'L’abréviation académique de troisième est « 3e » et non « 3ème ».'],
+  [frWordRegex('4(ème|eme)'), '4e', 'L’abréviation académique de quatrième est « 4e ».'],
 ];
 
-// Mots invariables ou pronoms se terminant par -e qui peuvent suivre "tu" sans être un verbe conjugué
-const NON_VERBS_AFTER_TU = new Set([
-  'me', 'te', 'se', 'le', 'ne', 'que', 'de', 'ce', 'même', 'presque', 'juste',
-  'encore', 'autre', 'chaque', 'quelque', 'contre', 'entre', 'outre', 'notre', 'votre',
-]);
+// Radicaux de verbes courants du 1er groupe
+const COMMON_ER_STEMS =
+  'parl|mang|travaill|regard|écout|march|cherch|trouv|donn|demand|rest|pass|commenc|continu|oubli|aim|arriv|rentr|montr|présent|prépar|propos|souhait|chang|corrig|utilis|développ|expliqu|partag|accept|refus|décid|espér|envoy|achet|appel|cré|essay|pay|jou|laiss|manqu|not|pens|port|pos|quitt|racont|rappel|sembl|termin|tomb|touch|tourn|visit|voyag|test|constat|remarqu|réalis|vérifi|valid|ajout|amélior|analys|annonc|apport|assur|augment|avanc|baiss|bloqu|calcul|caus|cibl|collabor|communiqu|compar|complét|compt|concern|confirm|conseill|considér|consult|contact|particip|contrôl|coordonn|coup|coût|couvr|critiqu|début|déclar|déclench|unifi|défin|démarr|démontr|dépass|déplac|dépos|dérang|désir|détermin|détest|diminu|dirig|discut|dispos|distribu|divis|domin|doubl|dur|échang|échou|éclair|économis|écart|évalu|évit|évoqu|examin|exécut|exerc|exist|exig|expériment|exploit|explor|exprim|facilit|ferm|fix|fonctionn|form|formul|fourn|frapp|gagn|gard|génér|gér|guid|habill|habit|hésit|identifi|ignor|illustr|imagin|impliqu|import|impos|indiqu|influenc|inform|insist|inspir|install|intégr|intéress|interrog|interven|invit|jug|justifi|lanc|limit|livr|log|mainten|maîtris|manifest|marqu|men|mentionn|mesur|mérit|modifi|mont|multipli|nécessit|négoci|nettoy|nomm|observ|occup|opér|organis|orient|os|ouvr|particip|patient|perfectionn|persévér|pilot|plaç|planifi|plaisant|pleur|point|port|posséd|postul|pouss|pratiqu|précis|préfér|préoccup|préserv|privilégi|procéd|procur|programm|progress|projet|prolong|prononc|protég|prouv|provoqu|publi|qualifi|questionn|ralent|ramen|rang|rapport|rassur|rat|réag|récapitul|recherch|recommand|recommenc|récompens|récupér|rédig|réduis|référenc|réfléch|réform|regroup|régl|regrett|rejet|relanc|relev|reli|remplaç|remport|rencontr|renforc|renouvel|renseign|répar|répart|répét|répond|report|repos|représent|reproch|réserv|résist|respect|ressembl|ressent|restaur|résult|résum|retir|retourn|retrouv|réuss|réveill|révél|revendiqu|rêv|risqu|roul|sauv|sélectionn|sépar|signal|sign|signifi|simplifi|situ|soign|sollicit|souffl|soulev|soulign|soupçonn|sout|spécifi|stabilis|stimul|structur|succéd|suggér|suppos|supprim|surmont|surpass|surpren|surveill|tâch|téléphon|tent|tir|tolér|trait|transform|transmet|transport|tri|tromp|trouv|valoris|vari|veill|vérifi|vers|vis|vot';
+
+const ER_VERB_EXACT_E_REGEX = new RegExp(`^(${COMMON_ER_STEMS})(e|es|ent)$`, 'i');
 
 // Verbes irréguliers ou des 2e/3e groupes fréquents mal conjugués après "tu"
 const IRREGULAR_TU_MAP: Record<string, string> = {
@@ -220,7 +279,9 @@ const IRREGULAR_TU_MAP: Record<string, string> = {
 // Verbes irréguliers mal conjugués après "je"
 const IRREGULAR_JE_MAP: Record<string, string> = {
   vas: 'vais',
+  va: 'vais',
   est: 'suis',
+  es: 'suis',
   as: 'ai',
   fait: 'fais',
   dit: 'dis',
@@ -252,33 +313,6 @@ const IRREGULAR_JE_MAP: Record<string, string> = {
   choisi: 'choisis',
   réussit: 'réussis',
   réussi: 'réussis',
-  parles: 'parle',
-  manges: 'mange',
-  penses: 'pense',
-  travailles: 'travaille',
-  regardes: 'regarde',
-  écoutes: 'écoute',
-  marches: 'marche',
-  cherches: 'cherche',
-  trouves: 'trouve',
-  donnes: 'donne',
-  demandes: 'demande',
-  restes: 'reste',
-  passes: 'passe',
-  commences: 'commence',
-  continues: 'continue',
-  oublies: 'oublie',
-  aimes: 'aime',
-  arrives: 'arrive',
-  changes: 'change',
-  corriges: 'corrige',
-  utilises: 'utilise',
-  expliques: 'explique',
-  partages: 'partage',
-  acceptes: 'accepte',
-  refuses: 'refuse',
-  décides: 'décide',
-  espères: 'espère',
 };
 
 // Verbes mal conjugués après "il / elle / on"
@@ -320,45 +354,9 @@ const IRREGULAR_IL_MAP: Record<string, string> = {
   choisi: 'choisit',
   réussis: 'réussit',
   réussi: 'réussit',
-  parles: 'parle',
-  parlent: 'parle',
-  manges: 'mange',
-  mangent: 'mange',
-  penses: 'pense',
-  pensent: 'pense',
-  travailles: 'travaille',
-  travaillent: 'travaille',
-  regardes: 'regarde',
-  regardent: 'regarde',
-  cherches: 'cherche',
-  cherchent: 'cherche',
-  trouves: 'trouve',
-  trouvent: 'trouve',
-  donnes: 'donne',
-  donnent: 'donne',
-  demandes: 'demande',
-  demandent: 'demande',
-  restes: 'reste',
-  restent: 'reste',
-  passes: 'passe',
-  passent: 'passe',
-  commences: 'commence',
-  commencent: 'commence',
-  continues: 'continue',
-  continuent: 'continue',
-  aimes: 'aime',
-  aiment: 'aime',
-  arrives: 'arrive',
-  arrivent: 'arrive',
-  changes: 'change',
-  changent: 'change',
-  corriges: 'corrige',
-  corrigent: 'corrige',
-  utilises: 'utilise',
-  utilisent: 'utilise',
 };
 
-// Verbes mal conjugués après "ils / elles"
+// Verbes mal conjugués après "ils / elles" ou un groupe nominal pluriel
 const IRREGULAR_ILS_MAP: Record<string, string> = {
   son: 'sont',
   est: 'sont',
@@ -393,53 +391,25 @@ const IRREGULAR_ILS_MAP: Record<string, string> = {
   viens: 'viennent',
   tient: 'tiennent',
   tiens: 'tiennent',
+  devient: 'deviennent',
+  deviens: 'deviennent',
   met: 'mettent',
   mets: 'mettent',
+  permet: 'permettent',
+  permets: 'permettent',
+  promet: 'promettent',
+  promets: 'promettent',
   part: 'partent',
   pars: 'partent',
   sort: 'sortent',
   sors: 'sortent',
-  parle: 'parlent',
-  parles: 'parlent',
-  mange: 'mangent',
-  manges: 'mangent',
-  pense: 'pensent',
-  penses: 'pensent',
-  travaille: 'travaillent',
-  travailles: 'travaillent',
-  regarde: 'regardent',
-  regardes: 'regardent',
-  cherche: 'cherchent',
-  cherches: 'cherchent',
-  trouve: 'trouvent',
-  trouves: 'trouvent',
-  donne: 'donnent',
-  donnes: 'donnent',
-  demande: 'demandent',
-  demandes: 'demandent',
-  reste: 'restent',
-  restes: 'restent',
-  passe: 'passent',
-  passes: 'passent',
-  commence: 'commencent',
-  commences: 'commencent',
-  continue: 'continuent',
-  continues: 'continuent',
-  aime: 'aiment',
-  aimes: 'aiment',
-  arrive: 'arrivent',
-  arrives: 'arrivent',
-  change: 'changent',
-  changes: 'changent',
-  corrige: 'corrigent',
-  corriges: 'corrigent',
-  utilise: 'utilisent',
-  utilises: 'utilisent',
+  attend: 'attendent',
+  attends: 'attendent',
+  répond: 'répondent',
+  réponds: 'répondent',
+  rend: 'rendent',
+  rends: 'rendent',
 };
-
-// Radicaux de verbes courants du 1er groupe pour la règle -é / -er
-const COMMON_ER_STEMS =
-  'parl|mang|travaill|regard|écout|march|cherch|trouv|donn|demand|rest|pass|commenc|continu|oubli|aim|arriv|rentr|montr|présent|prépar|propos|souhait|chang|corrig|utilis|développ|expliqu|partag|accept|refus|décid|espér|envoy|achet|appel|cré|essay|pay|jou|laiss|manqu|not|pens|port|pos|quitt|racont|rappel|sembl|termin|tomb|touch|tourn|visit|voyag|test|constat|remarqu|réalis|vérifi|valid';
 
 /**
  * Corrige et nettoie le texte selon toutes les règles orthotypographiques, grammaticales et orthographiques
@@ -459,7 +429,6 @@ export function processOrthotypography(inputText: string): EngineResult {
   let text = inputText;
   const corrections: TypoCorrectionItem[] = [];
 
-  // Helper pour ajouter une correction si remplacement effectif
   function recordCorrection(
     category: TypoCorrectionItem['category'],
     title: string,
@@ -524,7 +493,7 @@ export function processOrthotypography(inputText: string): EngineResult {
 
   // 2. Conversion de l'apostrophe dactylo (') en apostrophe typographique (’)
   if (text.includes("'")) {
-    const apostropheRegex = /([a-zA-ZÀ-ÿ0-9])'([a-zA-ZÀ-ÿ])/g;
+    const apostropheRegex = /([a-zA-ZÀ-ÿœæŒÆ0-9])'([a-zA-ZÀ-ÿœæŒÆ])/g;
     if (apostropheRegex.test(text)) {
       text = text.replace(apostropheRegex, '$1’$2');
       recordCorrection(
@@ -565,7 +534,7 @@ export function processOrthotypography(inputText: string): EngineResult {
     );
   }
 
-  // 4. Espaces insécables autour des guillemets français existants (uniquement si non déjà insécables)
+  // 4. Espaces insécables autour des guillemets français existants
   if (/«(?![\u00A0\u202F])[ \t]*/.test(text)) {
     text = text.replace(/«(?![\u00A0\u202F])[ \t]*/g, '«\u00A0');
     recordCorrection(
@@ -590,7 +559,7 @@ export function processOrthotypography(inputText: string): EngineResult {
     );
   }
 
-  // 5. Espaces insécables devant la ponctuation double (: ; ! ?) uniquement si non déjà présentes
+  // 5. Espaces insécables devant la ponctuation double (: ; ! ?)
   const colonRegex = /(\S)(?:[ \t]+|(?<![\u00A0\u202F])):(?=\s|$)/g;
   if (colonRegex.test(text)) {
     text = text.replace(colonRegex, '$1\u00A0:');
@@ -644,7 +613,7 @@ export function processOrthotypography(inputText: string): EngineResult {
   }
 
   // 6. Espaces insécables avant symboles %, €, $, £
-  const symbolesRegex = /(\d+)(?:[ \t]+|(?<![\u00A0\u202F]))(%|‰|€|\$|£|CHF)\b/g;
+  const symbolesRegex = new RegExp(`(\\d+)(?:[ \\t]+|(?<![\\u00A0\\u202F]))(%|‰|€|\\$|£|CHF)${FR_END}`, 'g');
   if (symbolesRegex.test(text)) {
     text = text.replace(symbolesRegex, '$1\u00A0$2');
     recordCorrection(
@@ -658,7 +627,7 @@ export function processOrthotypography(inputText: string): EngineResult {
   }
 
   // 7. Espaces insécables de millier dans les nombres (ex: 10 000)
-  const thousandsRegex = /\b(\d{1,3})[ \t]+(\d{3})\b/g;
+  const thousandsRegex = new RegExp(`${FR_START}(\\d{1,3})[ \\t]+(\\d{3})${FR_END}`, 'g');
   if (thousandsRegex.test(text)) {
     text = text.replace(thousandsRegex, '$1\u00A0$2');
     recordCorrection(
@@ -763,16 +732,39 @@ export function processOrthotypography(inputText: string): EngineResult {
     }
   }
 
-  // 12. Conjugaison : Accord du verbe avec « tu » (indicatif présent & subjonctif présent)
-  // Ex: "je veux que tu ne parle plus" -> "tu ne parles plus", "tu mange" -> "tu manges", "tu fait" -> "tu fais"
-  const tuVerbRegex = /\b(tu(?:\s+ne|\s+n’)?(?:\s+(?:me|m’|te|t’|se|s’|le|la|les|lui|leur|nous|y|en))?\s+)([a-zàâäéèêëîïôöùûüçœ]+)\b/gi;
+  // 11b. Accord en nombre du nom après déterminant pluriel (les, des, ces, mes, tes, ses, nos, vos, leurs, plusieurs, quelques, deux, trois, quatre, nombreux, nombreuses)
+  const pluralDetNounRegex = new RegExp(
+    `${FR_START}((?:les|des|ces|mes|tes|ses|nos|vos|leurs|plusieurs|quelques|certains|certaines|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|nombreux|nombreuses|différents|différentes)(?:\\s+(?:autres|nouveaux|nouvelles|grands|grandes|petits|petites|bons|bonnes|principaux|principales|premiers|premières|derniers|dernières))?\\s+)(${COMMON_SINGULAR_NOUNS})${FR_END}`,
+    'gi'
+  );
+  text = text.replace(pluralDetNounRegex, (fullMatch, detPrefix: string, singNoun: string) => {
+    const lowerNoun = singNoun.toLowerCase();
+    // Si le mot se termine déjà par s, x ou z, ne pas le modifier
+    if (/[sxz]$/.test(lowerNoun)) return fullMatch;
+    const pluralNoun = lowerNoun.endsWith('eau') || lowerNoun.endsWith('eu')
+      ? `${singNoun}x`
+      : lowerNoun.endsWith('al')
+      ? `${singNoun.slice(0, -2)}aux`
+      : `${singNoun}s`;
+    recordCorrection(
+      'grammaire',
+      'Accord du nom au pluriel',
+      `${detPrefix.trim()} ${singNoun}`,
+      `${detPrefix.trim()} ${pluralNoun}`,
+      `Après le déterminant pluriel « ${detPrefix.trim()} », le nom « ${singNoun} » s’accorde au pluriel (« ${pluralNoun} »).`,
+      'Accord dans le groupe nominal'
+    );
+    return `${detPrefix}${pluralNoun}`;
+  });
+
+  // 12. Conjugaison : Accord du verbe avec « tu » (uniquement lorsque « tu » n'est pas précédé d'un trait d'union d'inversion)
+  const tuVerbRegex = new RegExp(
+    `${FR_START}(tu(?:\\s+ne|\\s+n’)?(?:\\s+(?:me|m’|te|t’|se|s’|le|la|les|lui|leur|nous|y|en))?\\s+)([a-zàâäéèêëîïôöùûüçœ]+)${FR_END}`,
+    'gi'
+  );
   text = text.replace(tuVerbRegex, (fullMatch, prefix: string, word: string) => {
     const lowerWord = word.toLowerCase();
-    if (NON_VERBS_AFTER_TU.has(lowerWord)) {
-      return fullMatch;
-    }
 
-    // Cas des verbes irréguliers ou des 2e/3e groupes
     if (IRREGULAR_TU_MAP[lowerWord]) {
       const correctedWord = IRREGULAR_TU_MAP[lowerWord];
       recordCorrection(
@@ -786,15 +778,17 @@ export function processOrthotypography(inputText: string): EngineResult {
       return `${prefix}${correctedWord}`;
     }
 
-    // Cas des verbes du 1er groupe (ou subjonctif présent) se terminant par -e sans -s
-    if (lowerWord.length >= 3 && lowerWord.endsWith('e') && !lowerWord.endsWith('es')) {
-      const correctedWord = `${word}s`;
+    // Accord des verbes identifiés du 1er groupe (en -e ou -ent au lieu de -es)
+    const erMatch = lowerWord.match(ER_VERB_EXACT_E_REGEX);
+    if (erMatch && erMatch[2].toLowerCase() !== 'es') {
+      const stem = word.slice(0, word.length - erMatch[2].length);
+      const correctedWord = `${stem}es`;
       recordCorrection(
         'grammaire',
         'Accord du verbe avec le pronom « tu »',
         word,
         correctedWord,
-        `Au présent de l’indicatif comme au présent du subjonctif, tout verbe conjugué avec « tu » prend un « -s » final (« ${prefix.trim()} ${correctedWord} »).`,
+        `Au présent de l’indicatif comme au présent du subjonctif, le verbe conjugué avec « tu » prend la terminaison « -es » (« ${prefix.trim()} ${correctedWord} »).`,
         'Règle d’accord sujet-verbe'
       );
       return `${prefix}${correctedWord}`;
@@ -804,7 +798,10 @@ export function processOrthotypography(inputText: string): EngineResult {
   });
 
   // 13. Conjugaison : Accord du verbe avec « je »
-  const jeVerbRegex = /\b(je(?:\s+ne|\s+n’)?(?:\s+(?:me|m’|te|t’|se|s’|le|la|les|lui|leur|vous|y|en))?\s+)([a-zàâäéèêëîïôöùûüçœ]+)\b/gi;
+  const jeVerbRegex = new RegExp(
+    `${FR_START}(je(?:\\s+ne|\\s+n’)?(?:\\s+(?:me|m’|te|t’|se|s’|le|la|les|lui|leur|vous|y|en))?\\s+)([a-zàâäéèêëîïôöùûüçœ]+)${FR_END}`,
+    'gi'
+  );
   text = text.replace(jeVerbRegex, (fullMatch, prefix: string, word: string) => {
     const lowerWord = word.toLowerCase();
     if (IRREGULAR_JE_MAP[lowerWord]) {
@@ -819,11 +816,30 @@ export function processOrthotypography(inputText: string): EngineResult {
       );
       return `${prefix}${correctedWord}`;
     }
+
+    const erMatch = lowerWord.match(ER_VERB_EXACT_E_REGEX);
+    if (erMatch && erMatch[2].toLowerCase() !== 'e') {
+      const stem = word.slice(0, word.length - erMatch[2].length);
+      const correctedWord = `${stem}e`;
+      recordCorrection(
+        'grammaire',
+        'Accord du verbe avec le pronom « je »',
+        word,
+        correctedWord,
+        `Avec le pronom de la 1re personne « je », un verbe du 1er groupe se termine par « -e » (« ${correctedWord} »).`,
+        'Grammaire de l’Académie française'
+      );
+      return `${prefix}${correctedWord}`;
+    }
+
     return fullMatch;
   });
 
   // 14. Conjugaison : Accord du verbe avec « il / elle / on »
-  const ilVerbRegex = /\b((?:il|elle|on)(?:\s+ne|\s+n’)?(?:\s+(?:me|m’|te|t’|se|s’|le|la|les|lui|leur|nous|vous|y|en))?\s+)([a-zàâäéèêëîïôöùûüçœ]+)\b/gi;
+  const ilVerbRegex = new RegExp(
+    `${FR_START}((?:il|elle|on)(?:\\s+ne|\\s+n’)?(?:\\s+(?:me|m’|te|t’|se|s’|le|la|les|lui|leur|nous|vous|y|en))?\\s+)([a-zàâäéèêëîïôöùûüçœ]+)${FR_END}`,
+    'gi'
+  );
   text = text.replace(ilVerbRegex, (fullMatch, prefix: string, word: string) => {
     const lowerWord = word.toLowerCase();
     if (IRREGULAR_IL_MAP[lowerWord]) {
@@ -838,11 +854,30 @@ export function processOrthotypography(inputText: string): EngineResult {
       );
       return `${prefix}${correctedWord}`;
     }
+
+    const erMatch = lowerWord.match(ER_VERB_EXACT_E_REGEX);
+    if (erMatch && erMatch[2].toLowerCase() !== 'e') {
+      const stem = word.slice(0, word.length - erMatch[2].length);
+      const correctedWord = `${stem}e`;
+      recordCorrection(
+        'grammaire',
+        'Accord du verbe à la 3e personne du singulier',
+        word,
+        correctedWord,
+        `Avec le sujet singulier « ${prefix.trim().split(/\s+/)[0]} », le verbe du 1er groupe prend la terminaison « -e » (« ${correctedWord} »).`,
+        'Règle d’accord sujet-verbe'
+      );
+      return `${prefix}${correctedWord}`;
+    }
+
     return fullMatch;
   });
 
   // 15. Conjugaison : Accord du verbe avec « ils / elles »
-  const ilsVerbRegex = /\b((?:ils|elles)(?:\s+ne|\s+n’)?(?:\s+(?:me|m’|te|t’|se|s’|le|la|les|lui|leur|nous|vous|y|en))?\s+)([a-zàâäéèêëîïôöùûüçœ]+)\b/gi;
+  const ilsVerbRegex = new RegExp(
+    `${FR_START}((?:ils|elles)(?:\\s+ne|\\s+n’)?(?:\\s+(?:me|m’|te|t’|se|s’|le|la|les|lui|leur|nous|vous|y|en))?\\s+)([a-zàâäéèêëîïôöùûüçœ]+)${FR_END}`,
+    'gi'
+  );
   text = text.replace(ilsVerbRegex, (fullMatch, prefix: string, word: string) => {
     const lowerWord = word.toLowerCase();
     if (IRREGULAR_ILS_MAP[lowerWord]) {
@@ -857,13 +892,67 @@ export function processOrthotypography(inputText: string): EngineResult {
       );
       return `${prefix}${correctedWord}`;
     }
+
+    const erMatch = lowerWord.match(ER_VERB_EXACT_E_REGEX);
+    if (erMatch && erMatch[2].toLowerCase() !== 'ent') {
+      const stem = word.slice(0, word.length - erMatch[2].length);
+      const correctedWord = `${stem}ent`;
+      recordCorrection(
+        'grammaire',
+        'Accord du verbe à la 3e personne du pluriel',
+        word,
+        correctedWord,
+        `Avec le pronom pluriel « ${prefix.trim().split(/\s+/)[0]} », le verbe du 1er groupe prend la terminaison « -ent » (« ${correctedWord} »).`,
+        'Règle d’accord sujet-verbe'
+      );
+      return `${prefix}${correctedWord}`;
+    }
+
+    return fullMatch;
+  });
+
+  // 15b. Accord du verbe après un groupe nominal sujet au pluriel (ex: « Les résultats de ce trimestre montre » -> « montrent »)
+  const pluralNPVerbRegex = new RegExp(
+    `(^|[.!?…;:]\\s+|\\b(?:que|qu’|car|parce\\s+que|puisque|lorsque|quand|si|comme|mais|et)\\s+)((?:les|des|ces|mes|tes|ses|nos|vos|leurs|plusieurs|quelques|certains|certaines|nombreux|nombreuses)\\s+[a-zàâäéèêëîïôöùûüçœ]+[sx](?:\\s+(?:de|du|des|d’|en|sur|dans|pour|avec|sans)\\s+(?:ce|cet|cette|ces|le|la|les|l’|un|une|mon|ma|mes|ton|ta|tes|son|sa|ses|notre|nos|votre|vos|leur|leurs)?\\s*[a-zàâäéèêëîïôöùûüçœ-]+)?(?:\\s+ne|\\s+n’)?(?:\\s+(?:se|s’|le|la|les|lui|leur|nous|vous|y|en))?\\s+)([a-zàâäéèêëîïôöùûüçœ]+)${FR_END}`,
+    'gi'
+  );
+  text = text.replace(pluralNPVerbRegex, (fullMatch, clauseStart: string, npPrefix: string, verbWord: string) => {
+    const lowerWord = verbWord.toLowerCase();
+    if (IRREGULAR_ILS_MAP[lowerWord]) {
+      const correctedWord = IRREGULAR_ILS_MAP[lowerWord];
+      recordCorrection(
+        'grammaire',
+        'Accord du verbe avec le groupe nominal sujet pluriel',
+        verbWord,
+        correctedWord,
+        `Le noyau du groupe sujet (« ${npPrefix.trim()} ») étant au pluriel, le verbe s’accorde à la 3e personne du pluriel (« ${correctedWord} »).`,
+        'Accord sujet-verbe'
+      );
+      return `${clauseStart}${npPrefix}${correctedWord}`;
+    }
+
+    const erMatch = lowerWord.match(ER_VERB_EXACT_E_REGEX);
+    if (erMatch && erMatch[2].toLowerCase() !== 'ent') {
+      const stem = verbWord.slice(0, verbWord.length - erMatch[2].length);
+      const correctedWord = `${stem}ent`;
+      recordCorrection(
+        'grammaire',
+        'Accord du verbe avec le groupe nominal sujet pluriel',
+        verbWord,
+        correctedWord,
+        `Le groupe sujet (« ${npPrefix.trim()} ») étant au pluriel, le verbe du 1er groupe prend la terminaison « -ent » (« ${correctedWord} »).`,
+        'Accord sujet-verbe'
+      );
+      return `${clauseStart}${npPrefix}${correctedWord}`;
+    }
+
     return fullMatch;
   });
 
   // 16. Distinction Participe passé (-é) vs Infinitif (-er)
   // A) Après auxiliaire avoir/être -> participe passé (-é) au lieu de l'infinitif (-er)
   const auxErRegex = new RegExp(
-    `\\b((?:ai|as|a|avons|avez|ont|avais|avait|avions|aviez|avaient|aurai|auras|aura|aurons|aurez|auront|aurais|aurait|avoir|suis|es|est|sommes|êtes|sont|étais|était|étions|étiez|étaient|être)(?:\\s+(?:pas|plus|jamais|déjà|bien|mal|très|beaucoup|vite|enfin|aussi|encore|tout))?\\s+)(${COMMON_ER_STEMS})er\\b`,
+    `${FR_START}((?:ai|as|a|avons|avez|ont|avais|avait|avions|aviez|avaient|aurai|auras|aura|aurons|aurez|auront|aurais|aurait|avoir|suis|es|est|sommes|êtes|sont|étais|était|étions|étiez|étaient|être)(?:\\s+(?:pas|plus|jamais|déjà|bien|mal|très|beaucoup|vite|enfin|aussi|encore|tout))?\\s+)(${COMMON_ER_STEMS})er${FR_END}`,
     'gi'
   );
   text = text.replace(auxErRegex, (_fullMatch, prefix: string, stem: string) => {
@@ -874,15 +963,15 @@ export function processOrthotypography(inputText: string): EngineResult {
       'Participe passé en « -é » après auxiliaire',
       originalVerb,
       correctedVerb,
-      `Après l’auxiliaire avoir ou être, le verbe se met au participe passé (« ${correctedVerb} ») et non à l’infinitif (« ${originalVerb} »). Astuce : on peut le remplacer par « vendu » ou « pris ».`,
+      `Après l’auxiliaire avoir ou être, le verbe se met au participe passé (« ${correctedVerb} ») et non à l’infinitif (« ${originalVerb} »).`,
       'Accord du participe passé'
     );
     return `${prefix}${correctedVerb}`;
   });
 
-  // B) Après préposition (pour, sans, de, à) ou verbe conjugué -> infinitif (-er) au lieu de (-é)
+  // B) Après préposition (pour, sans, avant de, afin de, au lieu de) ou semi-auxiliaire -> infinitif (-er) au lieu de (-é)
   const prepEAccentRegex = new RegExp(
-    `\\b((?:pour|sans|avant\\s+de|afin\\s+de|au\\s+lieu\\s+de|vais|vas|va|allons|allez|vont|peux|peut|pouvons|pouvez|peuvent|veux|veut|voulons|voulez|veulent|dois|doit|devons|devez|doivent|faut)(?:\\s+(?:ne\\s+pas|pas|plus|jamais|bien|mieux|vite|le|la|les|lui|leur|me|te|se|nous|vous|y|en))*\\s+)(${COMMON_ER_STEMS})é(?:es?|s)?\\b`,
+    `${FR_START}((?:pour|sans|avant\\s+de|afin\\s+de|au\\s+lieu\\s+de|vais|vas|va|allons|allez|vont|peux|peut|pouvons|pouvez|peuvent|veux|veut|voulons|voulez|veulent|dois|doit|devons|devez|doivent|faut)(?:\\s+(?:ne\\s+pas|pas|plus|jamais|bien|mieux|vite|le|la|les|lui|leur|me|te|se|nous|vous|y|en))*\\s+)(${COMMON_ER_STEMS})é(?:es?|s)?${FR_END}`,
     'gi'
   );
   text = text.replace(prepEAccentRegex, (fullMatch, prefix: string, stem: string) => {
@@ -893,11 +982,35 @@ export function processOrthotypography(inputText: string): EngineResult {
       'Infinitif en « -er » après préposition ou semi-auxiliaire',
       originalVerb,
       correctedVerb,
-      `Après une préposition ou un verbe conjugué, le second verbe se met à l’infinitif (« ${correctedVerb} »). Astuce : on peut le remplacer par « vendre » ou « prendre ».`,
+      `Après une préposition ou un verbe conjugué, le second verbe se met à l’infinitif (« ${correctedVerb} »).`,
       'Règle de l’infinitif'
     );
     return `${prefix}${correctedVerb}`;
   });
+
+  // C) Accord du participe passé employé avec « avoir » lorsque le COD pluriel précède le verbe (ex: « les documents que vous avez demandé » -> « demandés »)
+  const codQueParticipleRegex = new RegExp(
+    `${FR_START}((?:les|des|ces|mes|tes|ses|nos|vos|leurs|plusieurs|quelques)\\s+)([a-zàâäéèêëîïôöùûüçœ]+[sx])(\\s+(?:que|qu’)\\s*(?:je|j’|tu|il|elle|on|nous|vous|ils|elles)\\s+(?:ai|as|a|avons|avez|ont|avais|avait|avions|aviez|avaient)\\s+)(${COMMON_ER_STEMS})é(e?)${FR_END}`,
+    'gi'
+  );
+  text = text.replace(
+    codQueParticipleRegex,
+    (_fullMatch, det: string, pluralNoun: string, relClause: string, stem: string, femE: string) => {
+      const lowerNoun = pluralNoun.toLowerCase();
+      const isFem = Boolean(femE) || FEMININE_NOUN_SET.has(lowerNoun);
+      const originalParticiple = `${stem}é${femE}`;
+      const agreedParticiple = `${stem}é${isFem ? 'es' : 's'}`;
+      recordCorrection(
+        'grammaire',
+        'Accord du participe passé avec le COD placé avant « avoir »',
+        originalParticiple,
+        agreedParticiple,
+        `Le participe passé conjugué avec l’auxiliaire « avoir » s’accorde en genre et en nombre avec le complément d’objet direct (« ${det.trim()} ${pluralNoun} ») placé avant le verbe (« ${agreedParticiple} »).`,
+        'Accord du participe passé avec avoir'
+      );
+      return `${det}${pluralNoun}${relClause}${agreedParticiple}`;
+    }
+  );
 
   // 17. Majuscules accentuées obligatoires (expressions consacrées)
   for (const [regex, replacement, title] of MAJUSCULES_ACCENTUEES) {
@@ -935,7 +1048,6 @@ export function processOrthotypography(inputText: string): EngineResult {
     }
   }
 
-  // Majuscule après point, point d'exclamation, point d'interrogation ou points de suspension
   const afterPunctRegex = /([.!?…](?:[\u00A0\u202F\s]*»)?\s+)([a-zàâäéèêëîïôöùûüçœæ][a-zA-ZÀ-ÿ’'-]*)/g;
   text = text.replace(afterPunctRegex, (fullMatch, punctSpacing: string, word: string) => {
     const capitalizedWord = word.charAt(0).toUpperCase() + word.slice(1);
@@ -985,7 +1097,6 @@ export function processOrthotypography(inputText: string): EngineResult {
     }
   }
 
-  // Calcul des statistiques
   const stats = {
     orthotypographyCount: corrections.filter((c) => c.category === 'orthotypographie').length,
     spellingCount: corrections.filter((c) => c.category === 'orthographe').length,
@@ -1006,6 +1117,7 @@ export function processOrthotypography(inputText: string): EngineResult {
 
 /**
  * Calculateur de métriques de texte françaises (lisibilité, temps de lecture, etc.)
+ * Remet toutes les valeurs à 0 lorsque le texte est vide.
  */
 export function calculateFrenchTextMetrics(text: string) {
   if (!text || !text.trim()) {
@@ -1016,8 +1128,8 @@ export function calculateFrenchTextMetrics(text: string) {
       sentenceCount: 0,
       paragraphCount: 0,
       readingTimeMinutes: 0,
-      readabilityScore: 100,
-      readabilityGrade: 'Très accessible',
+      readabilityScore: 0,
+      readabilityGrade: 'Aucun texte',
     };
   }
 

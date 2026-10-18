@@ -1,57 +1,195 @@
-import React, { useState } from 'react';
-import { Mic, MicOff, AlertCircle, X, Globe, ExternalLink } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import {
+  Mic,
+  MicOff,
+  AlertCircle,
+  X,
+  Globe,
+  ExternalLink,
+  Loader2,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
 
 interface DictationButtonProps {
-  onAppendText: (text: string) => void;
+  currentText?: string;
+  onTextChange?: (newText: string) => void;
+  onAppendText?: (text: string) => void;
+  onStartDictation?: () => void;
 }
 
-export const DictationButton: React.FC<DictationButtonProps> = ({ onAppendText }) => {
-  const [dictationLang, setDictationLang] = useState<string>('fr-FR');
-  const [showLangMenu, setShowLangMenu] = useState<boolean>(false);
+/**
+ * Combine proprement le texte initial de l'éditeur avec le flux dicté en temps réel
+ */
+function combineBaseAndDictated(
+  baseText: string,
+  sessionCommitted: string,
+  sessionInterim: string
+): string {
+  let dictated = [sessionCommitted, sessionInterim].filter(Boolean).join(' ').trim();
+  if (!dictated) return baseText;
 
-  const speechRec = useSpeechRecognition((newText) => {
-    if (newText) {
-      onAppendText(newText.trim());
-    }
-  });
+  const trimmedBase = baseText.trimEnd();
+  const shouldCapitalize = !trimmedBase || /[.!?…؟\n]\s*$/.test(trimmedBase);
 
-  if (!speechRec.isSupported) {
-    return null;
+  if (shouldCapitalize && dictated.length > 0) {
+    dictated = dictated.charAt(0).toUpperCase() + dictated.slice(1);
   }
 
+  if (!trimmedBase) {
+    return dictated;
+  }
+
+  if (baseText.endsWith('\n') || dictated.startsWith('\n')) {
+    return `${trimmedBase}\n${dictated.replace(/^\n+/, '')}`;
+  }
+
+  // Si la dictée commence par un signe de ponctuation simple (, . ; : ! ?), gérer l'espacement
+  if (/^[.,…]/.test(dictated)) {
+    return `${trimmedBase}${dictated}`;
+  }
+
+  return `${trimmedBase} ${dictated}`;
+}
+
+export const DictationButton: React.FC<DictationButtonProps> = ({
+  currentText,
+  onTextChange,
+  onAppendText,
+  onStartDictation,
+}) => {
+  const [dictationLang, setDictationLang] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('typograph_dictation_lang') || 'fr-FR';
+    }
+    return 'fr-FR';
+  });
+  const [showLangMenu, setShowLangMenu] = useState<boolean>(false);
+
+  const currentTextRef = useRef<string>(currentText || '');
+  const baseTextRef = useRef<string>(currentText || '');
+  const lastAppliedTextRef = useRef<string>(currentText || '');
+
+  useEffect(() => {
+    currentTextRef.current = currentText || '';
+  }, [currentText]);
+
+  const speechRec = useSpeechRecognition({
+    onSessionUpdate: (fullSessionText, interimText) => {
+      if (onTextChange) {
+        const combined = combineBaseAndDictated(
+          baseTextRef.current,
+          fullSessionText,
+          interimText
+        );
+        lastAppliedTextRef.current = combined;
+        onTextChange(combined);
+      }
+    },
+    onFinalSegment: (segment) => {
+      // Utilisé uniquement si le composant parent n'a fourni que onAppendText sans onTextChange
+      if (!onTextChange && onAppendText && segment.trim()) {
+        onAppendText(segment.trim());
+      }
+    },
+  });
+
+  // Si l'utilisateur clique sur « Supprimer » pour vider le champ pendant que la dictée est active
+  useEffect(() => {
+    if (
+      speechRec.isListening &&
+      currentText === '' &&
+      lastAppliedTextRef.current !== ''
+    ) {
+      baseTextRef.current = '';
+      lastAppliedTextRef.current = '';
+      speechRec.resetSessionTranscript();
+    }
+  }, [currentText, speechRec]);
+
   const handleToggle = async () => {
+    setShowLangMenu(false);
     if (speechRec.isListening) {
       speechRec.stopListening();
     } else {
+      // Mémoriser le texte présent dans le champ au moment où débute la dictée
+      baseTextRef.current = currentTextRef.current || '';
+      lastAppliedTextRef.current = baseTextRef.current;
+      if (onStartDictation) {
+        onStartDictation();
+      }
       await speechRec.startListening(dictationLang);
     }
   };
 
-  const isPermissionError = speechRec.error && (speechRec.error.includes('refusé') || speechRec.error.includes('bloqué') || speechRec.error.includes('iframe'));
+  const handleSelectLanguage = async (newLang: string) => {
+    setDictationLang(newLang);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('typograph_dictation_lang', newLang);
+    }
+    setShowLangMenu(false);
+
+    // Si l'écoute est en cours, basculer immédiatement vers la nouvelle langue sans perdre le texte déjà dicté
+    if (speechRec.isListening) {
+      baseTextRef.current = currentTextRef.current || '';
+      lastAppliedTextRef.current = baseTextRef.current;
+      speechRec.stopListening();
+      setTimeout(() => {
+        speechRec.startListening(newLang);
+      }, 180);
+    }
+  };
+
+  const isPermissionError =
+    speechRec.error &&
+    (speechRec.error.includes('refusé') ||
+      speechRec.error.includes('bloqué') ||
+      speechRec.error.includes('Iframe') ||
+      speechRec.error.includes('Permissions'));
+
+  const currentHref = typeof window !== 'undefined' ? window.location.href : '#';
 
   return (
     <div className="relative inline-flex items-center gap-1">
-      {/* Bouton Micro Dictée */}
+      {/* Bouton principal Micro Dictée */}
       <button
         type="button"
         onClick={handleToggle}
-        title={speechRec.isListening ? 'Arrêter la dictée vocale' : 'Activer la dictée vocale'}
-        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer shadow-xs ${
-          speechRec.isListening
-            ? 'bg-rose-600 text-white animate-pulse shadow-rose-500/30'
+        disabled={speechRec.isTranscribing}
+        title={
+          speechRec.isTranscribing
+            ? 'Transcription audio en cours…'
+            : speechRec.isListening
+            ? speechRec.engineMode === 'recorder'
+              ? 'Terminer l’enregistrement et transcrire'
+              : 'Arrêter la dictée vocale'
+            : `Activer la dictée vocale (${dictationLang === 'fr-FR' ? 'Français' : 'Arabe'})`
+        }
+        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer shadow-xs select-none ${
+          speechRec.isTranscribing
+            ? 'bg-indigo-600 text-white cursor-wait'
+            : speechRec.isListening
+            ? 'bg-rose-600 hover:bg-rose-500 text-white shadow-rose-500/30 ring-2 ring-rose-400/50'
             : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
         }`}
       >
-        {speechRec.isListening ? (
+        {speechRec.isTranscribing ? (
           <>
-            <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-            <MicOff className="w-3.5 h-3.5" />
-            <span>Écoute en cours…</span>
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
+            <span>Transcription…</span>
+          </>
+        ) : speechRec.isListening ? (
+          <>
+            <span className="w-2 h-2 rounded-full bg-white animate-ping shrink-0" />
+            <MicOff className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {speechRec.engineMode === 'recorder' ? 'Terminer & Transcrire' : 'Arrêter la dictée'}
+            </span>
           </>
         ) : (
           <>
-            <Mic className="w-3.5 h-3.5 text-rose-500" />
+            <Mic className="w-3.5 h-3.5 text-rose-500 shrink-0" />
             <span>Dicter</span>
             <span className="px-1 py-0.2 rounded text-[10px] font-mono bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
               {dictationLang === 'fr-FR' ? 'FR' : 'AR'}
@@ -60,80 +198,165 @@ export const DictationButton: React.FC<DictationButtonProps> = ({ onAppendText }
         )}
       </button>
 
-      {/* Choix de la langue de dictée */}
+      {/* Bouton de configuration (Langue & Mode de dictée) */}
       <button
         type="button"
         onClick={() => setShowLangMenu(!showLangMenu)}
-        title="Changer la langue de dictée"
-        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-        aria-label="Langue de dictée"
+        title="Choisir la langue et le mode de dictée vocale"
+        className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+          showLangMenu
+            ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-300'
+            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+        }`}
+        aria-label="Options de dictée vocale"
       >
         <Globe className="w-3.5 h-3.5 text-indigo-500" />
       </button>
 
-      {/* Menu popover langue */}
+      {/* Menu popover : Langue & Moteur de dictée */}
       {showLangMenu && (
-        <div className="absolute right-0 top-full mt-2 z-50 w-44 p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl space-y-1 text-xs">
-          <div className="flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-slate-500 border-b border-slate-100 dark:border-slate-800">
-            <span>Langue de dictée</span>
-            <button onClick={() => setShowLangMenu(false)} className="text-slate-400 hover:text-slate-600">
-              <X className="w-3 h-3" />
+        <div className="absolute left-0 sm:left-auto sm:right-0 top-full mt-2 z-50 w-64 p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl space-y-2.5 text-xs">
+          <div className="flex items-center justify-between pb-1.5 border-b border-slate-100 dark:border-slate-800">
+            <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+              Langue de dictée
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowLangMenu(false)}
+              className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+              aria-label="Fermer le menu"
+            >
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setDictationLang('fr-FR');
-              setShowLangMenu(false);
-            }}
-            className={`w-full text-left px-2.5 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
-              dictationLang === 'fr-FR'
-                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
-                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            🇫🇷 Français (fr-FR)
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setDictationLang('ar-SA');
-              setShowLangMenu(false);
-            }}
-            className={`w-full text-left px-2.5 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
-              dictationLang === 'ar-SA'
-                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
-                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            🇸🇦 العربية (ar-SA)
-          </button>
+
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={() => handleSelectLanguage('fr-FR')}
+              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                dictationLang === 'fr-FR'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-semibold'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <span>🇫🇷 Français (fr-FR)</span>
+              {dictationLang === 'fr-FR' && <span className="text-[10px]">✓</span>}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectLanguage('ar-SA')}
+              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                dictationLang === 'ar-SA'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-semibold'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <span>🇸🇦 العربية (ar-SA)</span>
+              {dictationLang === 'ar-SA' && <span className="text-[10px]">✓</span>}
+            </button>
+          </div>
+
+          {/* Choix du moteur si les deux sont supportés */}
+          {speechRec.isWebSpeechSupported && speechRec.isRecorderSupported && (
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1">
+              <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Mode de capture
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  speechRec.setEngineMode('webspeech');
+                  setShowLangMenu(false);
+                }}
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
+                  speechRec.engineMode === 'webspeech'
+                    ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-semibold'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <div>
+                  <span className="block text-[11px]">Dictée directe temps réel</span>
+                  <span className="block text-[10px] text-slate-400">Insertion mot à mot</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  speechRec.setEngineMode('recorder');
+                  setShowLangMenu(false);
+                }}
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer ${
+                  speechRec.engineMode === 'recorder'
+                    ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-semibold'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                <div>
+                  <span className="block text-[11px]">Transcription IA haute précision</span>
+                  <span className="block text-[10px] text-slate-400">Compatible tous navigateurs</span>
+                </div>
+              </button>
+            </div>
+          )}
+
+          <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[10px] text-slate-400 leading-relaxed">
+            Commandes vocales : dites <em>« à la ligne »</em>, <em>« nouveau paragraphe »</em> ou <em>« point d’interrogation »</em>.
+          </div>
         </div>
       )}
 
-      {/* Erreur de dictée */}
+      {/* Alerte d'erreur de dictée */}
       {speechRec.error && (
-        <div className="absolute left-0 top-full mt-2 z-50 w-80 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/95 border border-amber-300 text-amber-900 dark:text-amber-100 text-xs shadow-xl space-y-2.5">
+        <div className="absolute left-0 top-full mt-2 z-50 w-80 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/95 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-100 text-xs shadow-xl space-y-2.5">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
               <span className="leading-relaxed">{speechRec.error}</span>
             </div>
-            <button onClick={speechRec.clearError} className="text-amber-600 hover:text-amber-800 shrink-0">
+            <button
+              type="button"
+              onClick={speechRec.clearError}
+              className="text-amber-600 hover:text-amber-800 dark:text-amber-400 shrink-0 cursor-pointer"
+              aria-label="Fermer l'alerte"
+            >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          {isPermissionError && (
-            <button
-              type="button"
-              onClick={speechRec.openInNewTab}
-              className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs shadow-sm transition-colors cursor-pointer"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>Ouvrir dans un nouvel onglet</span>
-            </button>
-          )}
+          <div className="flex flex-col gap-1.5">
+            {speechRec.engineMode === 'webspeech' &&
+              speechRec.isRecorderSupported &&
+              !isPermissionError && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    speechRec.clearError();
+                    speechRec.setEngineMode('recorder');
+                    baseTextRef.current = currentTextRef.current || '';
+                    speechRec.startListening(dictationLang);
+                  }}
+                  className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs shadow-xs transition-colors cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Utiliser la Transcription IA</span>
+                </button>
+              )}
+
+            {isPermissionError && (
+              <a
+                href={currentHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs shadow-xs transition-colors cursor-pointer no-underline"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Ouvrir dans un nouvel onglet</span>
+              </a>
+            )}
+          </div>
         </div>
       )}
     </div>

@@ -16,6 +16,10 @@ export interface AIRestyleResponse {
   restyledParagraph: string;
   toneAnalysis: string;
   keyAdjustments: string[];
+  executionTimeMs: number;
+  adjustmentsCount: number;
+  isAI: boolean;
+  unchanged?: boolean;
 }
 
 interface LanguageToolMatch {
@@ -58,16 +62,45 @@ async function proofreadWithLanguageToolAndLocal(
   rawText: string,
   t0: number
 ): Promise<EngineResult & { isAI: boolean; summary: string }> {
+  const trimmedRaw = rawText.trim();
+  if (clientProofreadCache.has(trimmedRaw)) {
+    const cached = clientProofreadCache.get(trimmedRaw)!;
+    const duration = typeof performance !== 'undefined' ? Math.max(1, Math.round(performance.now() - t0)) : 5;
+    return {
+      ...cached,
+      executionTimeMs: duration,
+      summary: cached.summary || 'Correction appliquée avec succès.',
+    };
+  }
+
   // 1. Première passe : moteur grammatical, conjugaison et orthotypographique local
   const localFirstPass = processOrthotypography(rawText);
   let workingText = localFirstPass.cleanedText;
   const collectedCorrections: TypoCorrectionItem[] = [...localFirstPass.corrections];
 
+  // Fonction utilitaire pour choisir la meilleure suggestion LanguageTool (préserve le pluriel si déterminant pluriel)
+  const selectBestReplacement = (originalFragment: string, replacements: Array<{ value: string }>): string => {
+    if (!replacements || replacements.length === 0) return originalFragment;
+    const pluralDetMatch = originalFragment.match(
+      /^(les|des|ces|mes|tes|ses|nos|vos|leurs|plusieurs|quelques)\s+/i
+    );
+    if (pluralDetMatch) {
+      const detLower = pluralDetMatch[1].toLowerCase();
+      const pluralCandidate = replacements.find((r) =>
+        r.value.toLowerCase().startsWith(`${detLower} `)
+      );
+      if (pluralCandidate) {
+        return pluralCandidate.value;
+      }
+    }
+    return replacements[0].value;
+  };
+
   // 2. Deuxième passe : API linguistique française LanguageTool (HTTPS CORS public, sans clé requise)
   let usedLanguageTool = false;
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5500);
+    const timeoutId = setTimeout(() => controller.abort(), 4500);
 
     const ltRes = await fetch('https://api.languagetool.org/v2/check', {
       method: 'POST',
@@ -93,7 +126,7 @@ async function proofreadWithLanguageToolAndLocal(
       const validMatches = matches.filter((m) => {
         if (!m.replacements || m.replacements.length === 0 || m.length <= 0) return false;
         const originalFragment = workingText.slice(m.offset, m.offset + m.length);
-        const bestReplacement = m.replacements[0].value;
+        const bestReplacement = selectBestReplacement(originalFragment, m.replacements);
         if (!bestReplacement || originalFragment === bestReplacement) return false;
 
         // Éviter que LanguageTool ne signale à tort une espace insécable déjà conforme
@@ -123,7 +156,7 @@ async function proofreadWithLanguageToolAndLocal(
 
       for (const m of descendingMatches) {
         const originalFragment = workingText.slice(m.offset, m.offset + m.length);
-        const bestReplacement = m.replacements[0].value;
+        const bestReplacement = selectBestReplacement(originalFragment, m.replacements);
 
         workingText =
           workingText.slice(0, m.offset) +
@@ -193,7 +226,7 @@ async function proofreadWithLanguageToolAndLocal(
         }règles de l’Imprimerie nationale).`
       : 'Aucune faute détectée : votre texte respecte les règles grammaticales et orthotypographiques françaises.';
 
-  return {
+  const computedResult = {
     cleanedText: finalCleaned,
     corrections: collectedCorrections,
     executionTimeMs: duration,
@@ -201,6 +234,8 @@ async function proofreadWithLanguageToolAndLocal(
     isAI: usedLanguageTool,
     summary,
   };
+  clientProofreadCache.set(trimmedRaw, computedResult);
+  return computedResult;
 }
 
 /**
@@ -341,9 +376,24 @@ export async function restyleParagraphWithAI(
   styleKey: string,
   customInstructions?: string
 ): Promise<AIRestyleResponse> {
-  const cacheKey = `${styleKey}:::${(customInstructions || '').trim()}:::${paragraph.trim()}`;
+  const trimmedInput = paragraph.trim();
+  if (!trimmedInput) {
+    throw new ProofreadServiceError(
+      'Veuillez saisir ou coller un paragraphe à transformer.',
+      'EMPTY_INPUT'
+    );
+  }
+
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const cacheKey = `${styleKey}:::${(customInstructions || '').trim()}:::${trimmedInput}`;
   if (clientRestyleCache.has(cacheKey)) {
-    return clientRestyleCache.get(cacheKey)!;
+    const cached = clientRestyleCache.get(cacheKey)!;
+    const duration =
+      typeof performance !== 'undefined' ? Math.max(1, Math.round(performance.now() - t0)) : 5;
+    return {
+      ...cached,
+      executionTimeMs: duration,
+    };
   }
 
   try {
@@ -353,17 +403,51 @@ export async function restyleParagraphWithAI(
     const res = await fetch('/api/ai/restyle', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paragraph, styleKey, customInstructions }),
+      body: JSON.stringify({
+        paragraph: trimmedInput,
+        styleKey,
+        customInstructions: customInstructions?.trim() || undefined,
+      }),
       signal: controller.signal,
     });
 
     clearTimeout(timeoutId);
 
     if (res.ok) {
-      const data: AIRestyleResponse = await res.json();
-      if (data && data.restyledParagraph) {
-        clientRestyleCache.set(cacheKey, data);
-        return data;
+      const data = await res.json();
+      if (data && typeof data.restyledParagraph === 'string' && data.restyledParagraph.trim()) {
+        let finalParagraph = sanitizeTransformedOutput(
+          processOrthotypography(data.restyledParagraph).cleanedText,
+          trimmedInput
+        );
+
+        // Si le modèle renvoie le texte identique, appliquer également les règles locales du registre
+        if (finalParagraph === trimmedInput) {
+          finalParagraph = transformParagraphInstantly(
+            finalParagraph,
+            styleKey,
+            customInstructions
+          ).restyledText;
+        }
+
+        const duration =
+          typeof performance !== 'undefined'
+            ? Math.max(1, Math.round(performance.now() - t0))
+            : 120;
+        const unchanged = finalParagraph === trimmedInput;
+        const aiResult: AIRestyleResponse = {
+          restyledParagraph: finalParagraph,
+          toneAnalysis: data.toneAnalysis || '',
+          keyAdjustments: Array.isArray(data.keyAdjustments) ? data.keyAdjustments : [],
+          executionTimeMs: duration,
+          adjustmentsCount: unchanged
+            ? 0
+            : Math.max(1, Array.isArray(data.keyAdjustments) ? data.keyAdjustments.length : 1),
+          isAI: true,
+          unchanged,
+        };
+        clientRestyleCache.set(cacheKey, aiResult);
+        return aiResult;
       }
     }
   } catch {
@@ -371,19 +455,28 @@ export async function restyleParagraphWithAI(
   }
 
   // Repli intelligent : corrige d'abord les fautes via LanguageTool + moteur local, puis transforme le style
-  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const corrected = await proofreadWithLanguageToolAndLocal(paragraph.trim(), t0);
-  const styled = transformParagraphInstantly(corrected.cleanedText, styleKey, customInstructions);
+  const corrected = await proofreadWithLanguageToolAndLocal(trimmedInput, t0);
+  const styled = transformParagraphInstantly(
+    corrected.cleanedText,
+    styleKey,
+    customInstructions
+  );
   const preset = STYLE_TONE_PRESETS.find((p) => p.id === styleKey) || STYLE_TONE_PRESETS[0];
+  const duration =
+    typeof performance !== 'undefined' ? Math.max(1, Math.round(performance.now() - t0)) : 50;
+  const unchanged = styled.restyledText === trimmedInput;
+  const styleChanged = styled.restyledText !== corrected.cleanedText;
+  const totalAdjustments =
+    corrected.corrections.length + (styleChanged ? 1 : 0);
 
   const fallbackResponse: AIRestyleResponse = {
     restyledParagraph: styled.restyledText,
-    toneAnalysis: `Transformation stylistique vers le registre ${preset.name} (${preset.tagline}). ${
-      corrected.corrections.length > 0
-        ? `${corrected.corrections.length} faute(s) corrigée(s) avant reformulation.`
-        : 'Orthotypographie conforme.'
-    }`,
+    toneAnalysis: `Transformation stylistique vers le registre ${preset.name} (${preset.tagline}).`,
     keyAdjustments: styled.keyAdjustments,
+    executionTimeMs: duration,
+    adjustmentsCount: unchanged ? 0 : Math.max(1, totalAdjustments),
+    isAI: corrected.isAI,
+    unchanged,
   };
 
   clientRestyleCache.set(cacheKey, fallbackResponse);

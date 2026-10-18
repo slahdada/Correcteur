@@ -42,6 +42,40 @@ app.get('/api/health', (_req: Request, res: Response) => {
 const proofreadCache = new Map<string, any>();
 const restyleCache = new Map<string, any>();
 
+// Ordre de priorité des modèles Gemini pour garantir la continuité de service en cas de quota (429) ou surcharge (503)
+const TEXT_MODEL_CANDIDATES = [
+  'gemini-3-flash-preview',
+  'gemini-3.8-flash',
+  'gemini-3.1-flash-lite',
+  'gemini-3.1-pro-preview',
+];
+
+async function generateWithModelFallback(
+  client: GoogleGenAI,
+  params: {
+    contents: any;
+    config: any;
+  }
+) {
+  let lastError: any = null;
+  for (const modelName of TEXT_MODEL_CANDIDATES) {
+    try {
+      const response = await client.models.generateContent({
+        model: modelName,
+        contents: params.contents,
+        config: params.config,
+      });
+      if (response && response.text) {
+        return response;
+      }
+    } catch (err: any) {
+      lastError = err;
+      console.warn(`[TypoGraph AI] Modèle ${modelName} indisponible (${err?.status || err?.message?.slice(0, 80)}), essai du modèle suivant...`);
+    }
+  }
+  throw lastError || new Error('Aucun modèle Gemini disponible');
+}
+
 // Endpoint: AI Advanced Proofreading (Orthographe, Grammaire, Orthotypographie, Style)
 app.post('/api/ai/proofread', async (req: Request, res: Response): Promise<void> => {
   try {
@@ -75,11 +109,9 @@ Corrige avec une précision absolue :
 - Points de suspension typographiques (…).
 - Ligatures obligatoires (œ et æ).
 - Apostrophe courbée (’).
-- Accords grammaticaux, orthographe et syntaxe.`;
+- Accords grammaticaux, orthographe, conjugaison et syntaxe.`;
 
-    const modelToUse = 'gemini-3.1-flash-lite';
-    const response = await ai.models.generateContent({
-      model: modelToUse,
+    const response = await generateWithModelFallback(ai, {
       contents: `Corrige et analyse ce texte en français :\n\n"""\n${trimmed}\n"""`,
       config: {
         systemInstruction,
@@ -116,7 +148,7 @@ Corrige avec une précision absolue :
                   },
                   explanation: {
                     type: Type.STRING,
-                    description: "Explication claire de la règle",
+                    description: 'Explication claire de la règle',
                   },
                 },
                 required: ['original', 'replacement', 'category', 'explanation'],
@@ -162,7 +194,7 @@ app.post('/api/ai/restyle', async (req: Request, res: Response): Promise<void> =
   try {
     const { paragraph, styleKey, customInstructions } = req.body;
 
-    if (!paragraph || typeof paragraph !== 'string') {
+    if (!paragraph || typeof paragraph !== 'string' || !paragraph.trim()) {
       res.status(400).json({ error: 'Paragraphe requis pour la restylisation' });
       return;
     }
@@ -182,35 +214,36 @@ app.post('/api/ai/restyle', async (req: Request, res: Response): Promise<void> =
     }
 
     const styleDescriptions: Record<string, string> = {
-      academique: 'Universitaire, rigoureux, vocabulaire soutenu, tournures conceptuelles et argumentation structurée.',
-      dirigeant: 'Cadre dirigeant, pragmatique, axé sur les résultats, ton stratégique, concis et assertif.',
-      journalistique: 'Style journalistique de référence (type Le Monde ou Courrier International), factuel, rythmé, accroche percutante.',
-      concis: 'Minimalisme d’orfèvre, chaque mot compte, suppression de tous les adverbes et tournures passives inutiles.',
-      litteraire: 'Élégance classique, harmonie prosodique, métaphores nuancées, richesse lexicale et cadences fluides.',
-      accessible: 'Vulgarisation claire et engageante, pédagogique, phrases courtes, analogique sans être infantile.',
-      percutant: 'Punchy, dynamique, captivant, optimisé pour capter l’attention immédiate (discours, pitch, publication clé).',
-      administratif: 'Protocolaire, courtois, respectueux des formules d’usage et de la neutralité institutionnelle.',
+      academique: 'Académique & Universitaire : formulation rigoureuse, démonstrative et structurée, vocabulaire soutenu.',
+      dirigeant: 'Cadre Dirigeant & B2B : formulation directe, opérationnelle et stratégique, orientée décision et impact.',
+      journalistique: 'Journalistique & Enquête : formulation claire, sobre et factuelle, voix active.',
+      concis: 'Concis & Minimaliste : suppression de toutes les lourdeurs, répétitions et mots superflus, densité maximale.',
+      litteraire: 'Littéraire & Éloquent : formulation expressive, harmonieuse et soignée, sans invention de faits.',
+      accessible: 'Pédagogique & Vulgarisation : formulation simple, limpide et accessible à tous.',
+      percutant: 'Percutant / Pitch & Impact : formulation dynamique, verbes d’action forts et cadence concise.',
+      administratif: 'Administratif & Protocolaire : formulation formelle, courtoise et précise, registre institutionnel.',
     };
 
     const targetDescription = styleDescriptions[styleKey] || 'Style élégant et soigné';
 
     const systemInstruction = `Tu es un maître styliste de la langue française et rédacteur éditorial d'élite.
-Tu réécris uniquement le texte fourni par l'utilisateur selon le registre demandé.
+Tu réécris uniquement le texte fourni par l'utilisateur selon le registre d'écriture demandé.
 RÈGLES STRICTES :
-- Respecte scrupuleusement le sens, les noms propres, les chiffres, les faits et la structure en paragraphes du texte source.
-- N'ajoute JAMAIS de phrase d'exemple, de commentaire, d'introduction (comme "Voici votre texte transformé"), ni de conclusion ou d'idée absente du texte source.
-- N'entoure jamais le résultat de guillemets artificiels s'ils ne figurent pas dans le texte d'origine.
-- N'utilise aucun balisage Markdown ni bloc de code.
-- Applique les règles orthotypographiques de l'Imprimerie nationale (espaces insécables, apostrophes courbes, majuscules accentuées).`;
+1. Produis une véritable réécriture adaptée au registre cible demandé (ne renvoie pas le texte original sans transformation stylistique).
+2. Corrige systématiquement toutes les fautes d'orthographe, de grammaire, d'accord et de conjugaison.
+3. Conserve scrupuleusement le sens, les noms propres, les chiffres, les informations et les paragraphes utiles du texte source.
+4. N'ajoute JAMAIS de phrase d'exemple, de commentaire, d'introduction (comme "Voici votre texte transformé"), de conclusion, ni d'idées ou faits absents du texte source.
+5. N'entoure jamais le résultat de guillemets artificiels s'ils ne figurent pas dans le texte d'origine.
+6. N'utilise aucun balisage Markdown ni bloc de code.
+7. Applique les règles orthotypographiques de l'Imprimerie nationale (espaces insécables, apostrophes courbes, majuscules accentuées).`;
 
-    const prompt = `Transforme uniquement le texte suivant selon le registre demandé, sans rien ajouter d'extérieur :
-Registre cible : "${styleKey}" (${targetDescription})
-${customInstructions ? `Consignes additionnelles : ${customInstructions}\n` : ''}
+    const prompt = `Réécris uniquement le texte suivant selon le registre cible demandé :
+Registre sélectionné : "${styleKey}" — ${targetDescription}
+${customInstructions && customInstructions.trim() ? `Consignes stylistiques personnalisées à appliquer : ${customInstructions.trim()}\n` : ''}
 Texte à transformer :
-${paragraph}`;
+${paragraph.trim()}`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.1-flash-lite',
+    const response = await generateWithModelFallback(ai, {
       contents: prompt,
       config: {
         systemInstruction,
@@ -221,7 +254,7 @@ ${paragraph}`;
           properties: {
             restyledParagraph: {
               type: Type.STRING,
-              description: 'Le paragraphe réécrit dans le style cible demandé',
+              description: 'Le paragraphe réécrit dans le style cible demandé, prêt à copier',
             },
             toneAnalysis: {
               type: Type.STRING,
@@ -306,7 +339,7 @@ app.post('/api/ai/tts', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
-// Endpoint: AI Audio Transcription using gemini-3.5-transcribe
+// Endpoint: AI Audio Transcription with multi-model fallback
 app.post('/api/ai/transcribe', async (req: Request, res: Response): Promise<void> => {
   try {
     const { audioBase64, mimeType, lang } = req.body;
@@ -321,28 +354,39 @@ app.post('/api/ai/transcribe', async (req: Request, res: Response): Promise<void
       return;
     }
 
+    const cleanBase64 = audioBase64.includes(',') ? audioBase64.split(',')[1] : audioBase64;
+    const normalizedMime = (mimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+
     const audioPart = {
       inlineData: {
-        mimeType: mimeType || 'audio/webm',
-        data: audioBase64,
+        mimeType: normalizedMime,
+        data: cleanBase64,
       },
     };
 
-    const prompt = lang === 'ar' || lang?.startsWith('ar')
-      ? 'Transcris cet enregistrement audio fidèlement en arabe littéraire (Fusha).'
-      : 'Transcris cet enregistrement audio fidèlement en français.';
+    const isArabic = lang === 'ar' || (typeof lang === 'string' && lang.startsWith('ar'));
+    const prompt = isArabic
+      ? 'Transcris exactement les paroles prononcées dans cet enregistrement audio en arabe littéraire (Fusha) avec la ponctuation appropriée. Renvoie uniquement le texte transcrit, sans aucun commentaire, sans guillemets englobants ni introduction. Si l’enregistrement est silencieux ou inaudible, renvoie une chaîne vide.'
+      : 'Transcris exactement les paroles prononcées dans cet enregistrement audio en français avec la ponctuation appropriée. Renvoie uniquement le texte transcrit, sans aucun commentaire, sans guillemets englobants ni introduction. Si l’enregistrement est silencieux ou inaudible, renvoie une chaîne vide.';
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.5-transcribe',
+    const response = await generateWithModelFallback(ai, {
       contents: { parts: [audioPart, { text: prompt }] },
+      config: {
+        temperature: 0.1,
+      },
     });
 
-    const transcript = (response.text || '').trim();
-    res.json({ transcript });
+    const rawTranscript = (response.text || '').trim();
+    const cleanedTranscript = rawTranscript
+      .replace(/^["«“]|["»”]$/g, '')
+      .replace(/^(SILENCE|Silence\.?)$/i, '')
+      .trim();
+
+    res.json({ transcript: cleanedTranscript });
   } catch (error: any) {
     console.error('Erreur API Gemini /transcribe:', error);
     res.status(500).json({
-      error: 'Erreur lors de la transcription audio par Gemini',
+      error: 'Erreur lors de la transcription audio',
       message: error?.message || 'Erreur inconnue',
     });
   }

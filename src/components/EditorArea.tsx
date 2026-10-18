@@ -110,6 +110,18 @@ export const EditorArea: React.FC<EditorAreaProps> = ({
           </button>
 
           <DictationButton
+            currentText={originalText}
+            onTextChange={(updatedText) => {
+              if (viewMode === 'result') {
+                setViewMode('original');
+              }
+              setOriginalText(updatedText);
+            }}
+            onStartDictation={() => {
+              if (viewMode === 'result') {
+                setViewMode('original');
+              }
+            }}
             onAppendText={(text) => setOriginalText(originalText ? `${originalText} ${text}` : text)}
           />
 

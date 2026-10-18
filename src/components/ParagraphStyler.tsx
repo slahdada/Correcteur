@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Sparkles,
   AlignJustify,
@@ -10,14 +10,15 @@ import {
   Sliders,
   Star,
   AlertCircle,
+  Info,
   X,
+  Loader2,
 } from 'lucide-react';
 import {
   STYLE_TONE_PRESETS,
   VisualParagraphConfig,
   DEFAULT_VISUAL_CONFIG,
   StyleTonePreset,
-  transformParagraphInstantly,
   sanitizeTransformedOutput,
 } from '../services/paragraphStyling';
 import { restyleParagraphWithAI } from '../services/apiService';
@@ -25,13 +26,24 @@ import { UseWebSpeechReturn, isArabicText } from '../hooks/useWebSpeech';
 import { SpeechControls } from './SpeechControls';
 import { DictationButton } from './DictationButton';
 
-interface ParagraphStylerProps {
-  currentText?: string;
-  speech: UseWebSpeechReturn;
-  onSaveFavorite?: (text: string, category: 'correction' | 'style') => void;
+export interface StylerMetricsState {
+  activeText: string;
+  adjustmentsCount: number;
+  executionTimeMs: number | null;
+  isAI: boolean;
 }
 
-export const ParagraphStyler: React.FC<ParagraphStylerProps> = ({ speech, onSaveFavorite }) => {
+interface ParagraphStylerProps {
+  speech: UseWebSpeechReturn;
+  onSaveFavorite?: (text: string, category: 'correction' | 'style') => void;
+  onMetricsChange?: (metrics: StylerMetricsState) => void;
+}
+
+export const ParagraphStyler: React.FC<ParagraphStylerProps> = ({
+  speech,
+  onSaveFavorite,
+  onMetricsChange,
+}) => {
   const [selectedStyleId, setSelectedStyleId] = useState<string>('academique');
   const [customInstructions, setCustomInstructions] = useState<string>('');
   // Au premier affichage, les deux zones sont strictement vides
@@ -39,12 +51,19 @@ export const ParagraphStyler: React.FC<ParagraphStylerProps> = ({ speech, onSave
   const [restyledResult, setRestyledResult] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [transformError, setTransformError] = useState<string | null>(null);
+  const [transformNotice, setTransformNotice] = useState<string | null>(null);
+
+  // Suivi de la source des statistiques ('source' pendant la saisie, 'result' dès transformation ou suppression du résultat)
+  const [statsTarget, setStatsTarget] = useState<'source' | 'result'>('source');
+  const [adjustmentsCount, setAdjustmentsCount] = useState<number>(0);
+  const [executionTimeMs, setExecutionTimeMs] = useState<number | null>(null);
+  const [isAIUsed, setIsAIUsed] = useState<boolean>(false);
 
   // États de confirmation discrète « Texte copié » séparés pour chaque zone
   const [copiedSource, setCopiedSource] = useState(false);
   const [copiedResult, setCopiedResult] = useState(false);
 
-  // Configuration visuelle typographique
+  // Configuration visuelle typographique (strictement séparée de la réécriture linguistique)
   const [visualConfig, setVisualConfig] = useState<VisualParagraphConfig>(DEFAULT_VISUAL_CONFIG);
 
   const selectedPreset: StyleTonePreset =
@@ -53,44 +72,74 @@ export const ParagraphStyler: React.FC<ParagraphStylerProps> = ({ speech, onSave
   const hasSourceText = inputParagraph.trim().length > 0;
   const hasResultText = restyledResult.trim().length > 0;
 
-  // Transformation instantanée locale uniquement si du texte source est saisi
-  const applyInstantStyle = (styleId: string = selectedStyleId) => {
-    const trimmed = inputParagraph.trim();
-    if (!trimmed) return;
-    setTransformError(null);
-    const res = transformParagraphInstantly(trimmed, styleId, customInstructions);
-    setRestyledResult(sanitizeTransformedOutput(res.restyledText, trimmed));
-  };
+  // Synchronisation en temps réel des statistiques avec la barre inférieure
+  useEffect(() => {
+    if (!onMetricsChange) return;
+    const activeText = statsTarget === 'result' ? restyledResult : inputParagraph;
+    onMetricsChange({
+      activeText,
+      adjustmentsCount: hasResultText ? adjustmentsCount : 0,
+      executionTimeMs: hasResultText ? executionTimeMs : null,
+      isAI: hasResultText ? isAIUsed : false,
+    });
+  }, [
+    inputParagraph,
+    restyledResult,
+    statsTarget,
+    adjustmentsCount,
+    executionTimeMs,
+    isAIUsed,
+    hasResultText,
+    onMetricsChange,
+  ]);
 
-  const handleSelectPreset = (presetId: string) => {
-    setSelectedStyleId(presetId);
-    // Ne transformer que si l'utilisateur a saisi du texte et avait déjà lancé une transformation
-    if (inputParagraph.trim() && restyledResult.trim()) {
-      const trimmed = inputParagraph.trim();
-      const res = transformParagraphInstantly(trimmed, presetId, customInstructions);
-      setRestyledResult(sanitizeTransformedOutput(res.restyledText, trimmed));
-    }
-  };
-
-  const handleDeepAIRestyle = async () => {
+  /**
+   * Exécute la transformation linguistique complète (correction + réécriture selon le registre et les consignes)
+   */
+  const executeTransformation = async (styleIdToUse: string = selectedStyleId) => {
     const trimmed = inputParagraph.trim();
-    if (!trimmed) return;
+    if (!trimmed || isProcessing) return;
+
     setIsProcessing(true);
     setTransformError(null);
+    setTransformNotice(null);
+
     try {
       const response = await restyleParagraphWithAI(
         trimmed,
-        selectedStyleId,
+        styleIdToUse,
         customInstructions
       );
-      setRestyledResult(sanitizeTransformedOutput(response.restyledParagraph, trimmed));
+      const cleanedOutput = sanitizeTransformedOutput(response.restyledParagraph, trimmed);
+
+      setRestyledResult(cleanedOutput);
+      setStatsTarget('result');
+      setExecutionTimeMs(response.executionTimeMs);
+      setAdjustmentsCount(response.adjustmentsCount);
+      setIsAIUsed(response.isAI);
+
+      if (response.unchanged || cleanedOutput === trimmed) {
+        setTransformNotice(
+          'Aucune modification supplémentaire nécessaire : votre texte respecte déjà ce registre et ne comporte aucune faute détectée.'
+        );
+      }
     } catch (err: any) {
-      console.error(err);
+      console.error('Erreur lors de la transformation du paragraphe :', err);
       setTransformError(
         err?.message || 'Une erreur est survenue lors de la transformation du texte.'
       );
     } finally {
       setIsProcessing(false);
+    }
+  };
+
+  const handleSelectPreset = (presetId: string) => {
+    setSelectedStyleId(presetId);
+    setTransformError(null);
+    setTransformNotice(null);
+    // Si un texte source est saisi et qu'une transformation est déjà affichée, mettre à jour avec le nouveau registre
+    if (inputParagraph.trim() && restyledResult.trim()) {
+      executeTransformation(presetId);
     }
   };
 
@@ -106,6 +155,14 @@ export const ParagraphStyler: React.FC<ParagraphStylerProps> = ({ speech, onSave
     if (!hasSourceText) return;
     setInputParagraph('');
     setCopiedSource(false);
+    setTransformError(null);
+    setTransformNotice(null);
+    if (!hasResultText) {
+      setStatsTarget('source');
+      setAdjustmentsCount(0);
+      setExecutionTimeMs(null);
+      setIsAIUsed(false);
+    }
   };
 
   // Actions « Copier » et « Supprimer » indépendantes pour « Texte transformé »
@@ -120,9 +177,16 @@ export const ParagraphStyler: React.FC<ParagraphStylerProps> = ({ speech, onSave
     if (!hasResultText) return;
     setRestyledResult('');
     setCopiedResult(false);
+    setTransformError(null);
+    setTransformNotice(null);
+    // Remet immédiatement les statistiques à zéro lors de la suppression du texte transformé
+    setStatsTarget('result');
+    setAdjustmentsCount(0);
+    setExecutionTimeMs(null);
+    setIsAIUsed(false);
   };
 
-  // Helper pour les classes de fond papier
+  // Helper pour les classes de fond papier (présentation visuelle uniquement)
   const getPaperClasses = () => {
     switch (visualConfig.paperTheme) {
       case 'parchment':
@@ -207,6 +271,7 @@ export const ParagraphStyler: React.FC<ParagraphStylerProps> = ({ speech, onSave
                 {STYLE_TONE_PRESETS.map((preset) => (
                   <button
                     key={preset.id}
+                    type="button"
                     onClick={() => handleSelectPreset(preset.id)}
                     className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                       selectedStyleId === preset.id
@@ -255,9 +320,18 @@ export const ParagraphStyler: React.FC<ParagraphStylerProps> = ({ speech, onSave
                   )}
 
                   <DictationButton
-                    onAppendText={(text) =>
-                      setInputParagraph(inputParagraph ? `${inputParagraph} ${text}` : text)
-                    }
+                    currentText={inputParagraph}
+                    onTextChange={(updatedText) => {
+                      setInputParagraph(updatedText);
+                      if (!hasResultText) setStatsTarget('source');
+                      if (transformError) setTransformError(null);
+                      if (transformNotice) setTransformNotice(null);
+                    }}
+                    onAppendText={(text) => {
+                      const updated = inputParagraph ? `${inputParagraph} ${text}` : text;
+                      setInputParagraph(updated);
+                      if (!hasResultText) setStatsTarget('source');
+                    }}
                   />
 
                   <button
@@ -294,7 +368,11 @@ export const ParagraphStyler: React.FC<ParagraphStylerProps> = ({ speech, onSave
                 value={inputParagraph}
                 onChange={(e) => {
                   setInputParagraph(e.target.value);
+                  if (!hasResultText) {
+                    setStatsTarget('source');
+                  }
                   if (transformError) setTransformError(null);
+                  if (transformNotice) setTransformNotice(null);
                 }}
                 rows={4}
                 className={`w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/40 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-500 leading-relaxed ${
@@ -319,28 +397,21 @@ export const ParagraphStyler: React.FC<ParagraphStylerProps> = ({ speech, onSave
               <div className="flex items-center gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => applyInstantStyle(selectedStyleId)}
+                  onClick={() => executeTransformation(selectedStyleId)}
                   disabled={!hasSourceText || isProcessing}
                   className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold shadow-xs hover:bg-slate-800 dark:hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer active:scale-98"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-amber-400 dark:text-amber-500 fill-current" />
-                  <span>Transformer</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleDeepAIRestyle}
-                  disabled={isProcessing || !hasSourceText}
-                  title="Analyse et reformulation avancée"
-                  className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold shadow-xs transition-all cursor-pointer flex items-center gap-1.5 shrink-0"
-                >
-                  <Sparkles className={`w-3.5 h-3.5 ${isProcessing ? 'animate-spin' : ''}`} />
-                  <span>{isProcessing ? 'Transformation…' : 'Approfondir par IA'}</span>
+                  {isProcessing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400 dark:text-amber-500" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400 dark:text-amber-500 fill-current" />
+                  )}
+                  <span>{isProcessing ? 'Transformation en cours…' : 'Transformer'}</span>
                 </button>
               </div>
             </div>
 
-            {/* 3. Réglages visuels et typographiques de composition */}
+            {/* 3. Réglages visuels et typographiques de composition (présentation uniquement) */}
             <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-xs space-y-3">
               <label className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
                 <Sliders className="w-4 h-4 text-indigo-500" />
@@ -557,6 +628,24 @@ export const ParagraphStyler: React.FC<ParagraphStylerProps> = ({ speech, onSave
                   onClick={() => setTransformError(null)}
                   className="p-0.5 text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/50 rounded cursor-pointer"
                   aria-label="Fermer le message d'erreur"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Notification séparée si aucune modification supplémentaire n'était requise (hors du contenu à copier) */}
+            {transformNotice && !transformError && (
+              <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 flex items-start justify-between gap-2 text-xs text-indigo-900 dark:text-indigo-200">
+                <div className="flex items-start gap-2">
+                  <Info className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+                  <span>{transformNotice}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTransformNotice(null)}
+                  className="p-0.5 text-indigo-700 dark:text-indigo-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 rounded cursor-pointer"
+                  aria-label="Fermer l'information"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>

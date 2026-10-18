@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Header } from './components/Header';
 import { MetricsBar } from './components/MetricsBar';
 import { EditorArea } from './components/EditorArea';
 import { CorrectionInspector } from './components/CorrectionInspector';
-import { ParagraphStyler } from './components/ParagraphStyler';
+import { ParagraphStyler, StylerMetricsState } from './components/ParagraphStyler';
 import { TypoGuideModal } from './components/TypoGuideModal';
 import { ExportModal } from './components/ExportModal';
 import { FavoritesModal } from './components/FavoritesModal';
@@ -33,6 +33,14 @@ export default function App() {
   const [isAIActive, setIsAIActive] = useState(false);
   const [executionTimeMs, setExecutionTimeMs] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Métriques en temps réel de l'Atelier de Stylisation de Paragraphes
+  const [stylerMetrics, setStylerMetrics] = useState<StylerMetricsState>({
+    activeText: '',
+    adjustmentsCount: 0,
+    executionTimeMs: null,
+    isAI: false,
+  });
 
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
@@ -81,7 +89,7 @@ export default function App() {
   // Keyboard shortcut: Ctrl+Enter or Cmd+Enter to run correction
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && activeTab === 'correction') {
         e.preventDefault();
         if (!isAnalyzing) {
           handleCorrect();
@@ -90,7 +98,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [originalText, isAnalyzing]);
+  }, [originalText, isAnalyzing, activeTab]);
 
   // Fallback direct en mode local si l'utilisateur le choisit
   const handleFallbackLocalClean = () => {
@@ -132,10 +140,30 @@ export default function App() {
 
   const handleTextChange = (text: string) => {
     setOriginalText(text);
+    if (!text.trim() && !cleanedText.trim()) {
+      setCorrections([]);
+      setExecutionTimeMs(null);
+      setIsAIActive(false);
+      setSummary('');
+    }
     if (errorMessage) {
       setErrorMessage(null);
     }
   };
+
+  const handleCleanedTextChange = (text: string) => {
+    setCleanedText(text);
+    if (!text.trim()) {
+      setCorrections([]);
+      setExecutionTimeMs(null);
+      setIsAIActive(false);
+      setSummary('');
+    }
+  };
+
+  const handleStylerMetricsChange = useCallback((metrics: StylerMetricsState) => {
+    setStylerMetrics(metrics);
+  }, []);
 
   const handleSaveFavoriteRequest = (text: string, category: 'correction' | 'style') => {
     setTextToSave(text);
@@ -152,17 +180,33 @@ export default function App() {
       setCorrections(res.corrections);
     } else {
       setActiveTab('styler');
-      setOriginalText(content);
-      setCleanedText(content);
     }
   };
 
-  const correctionsCount = {
-    orthotypography: corrections.filter((c) => c.category === 'orthotypographie').length,
-    spelling: corrections.filter((c) => c.category === 'orthographe').length,
-    grammar: corrections.filter((c) => c.category === 'grammaire' || (c.category as string) === 'syntaxe').length,
-    style: corrections.filter((c) => c.category === 'style').length,
-  };
+  const correctionsCount =
+    activeTab === 'styler'
+      ? {
+          orthotypography: 0,
+          spelling: 0,
+          grammar: 0,
+          style: stylerMetrics.adjustmentsCount,
+        }
+      : {
+          orthotypography: corrections.filter((c) => c.category === 'orthotypographie').length,
+          spelling: corrections.filter((c) => c.category === 'orthographe').length,
+          grammar: corrections.filter(
+            (c) => c.category === 'grammaire' || (c.category as string) === 'syntaxe'
+          ).length,
+          style: corrections.filter((c) => c.category === 'style').length,
+        };
+
+  const activeTextForMetrics =
+    activeTab === 'styler' ? stylerMetrics.activeText : cleanedText || originalText;
+
+  const activeExecutionTime =
+    activeTab === 'styler' ? stylerMetrics.executionTimeMs : executionTimeMs;
+
+  const activeIsAI = activeTab === 'styler' ? stylerMetrics.isAI : isAIActive;
 
   return (
     <div className="flex flex-col h-[100dvh] w-full overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
@@ -192,7 +236,7 @@ export default function App() {
                 originalText={originalText}
                 setOriginalText={handleTextChange}
                 cleanedText={cleanedText}
-                setCleanedText={setCleanedText}
+                setCleanedText={handleCleanedTextChange}
                 onCorrect={handleCorrect}
                 onApplyAll={handleApplyAll}
                 correctionsCount={corrections.length}
@@ -220,19 +264,19 @@ export default function App() {
         ) : (
           /* Atelier de stylisation de paragraphes */
           <ParagraphStyler
-            currentText={cleanedText || originalText}
             speech={speech}
             onSaveFavorite={handleSaveFavoriteRequest}
+            onMetricsChange={handleStylerMetricsChange}
           />
         )}
       </main>
 
       {/* 3. Barre de métriques et statistiques avec graphiques D3 */}
       <MetricsBar
-        text={cleanedText || originalText}
+        text={activeTextForMetrics}
         correctionsCount={correctionsCount}
-        isAIActive={isAIActive}
-        executionTimeMs={executionTimeMs}
+        isAIActive={activeIsAI}
+        executionTimeMs={activeExecutionTime}
       />
 
       {/* 4. Modales & Indicateurs */}
@@ -240,7 +284,7 @@ export default function App() {
       <ExportModal
         isOpen={isExportOpen}
         onClose={() => setIsExportOpen(false)}
-        text={cleanedText || originalText}
+        text={activeTextForMetrics}
       />
       <FavoritesModal
         isOpen={isFavoritesOpen}
