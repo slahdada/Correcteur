@@ -14,7 +14,7 @@ export interface UseSpeechRecognitionReturn {
   interimTranscript: string;
   engineMode: DictationEngineMode;
   setEngineMode: (mode: DictationEngineMode) => void;
-  startListening: (lang?: string) => Promise<void>;
+  startListening: (lang?: string) => void;
   stopListening: () => void;
   resetSessionTranscript: () => void;
   isSupported: boolean;
@@ -62,13 +62,18 @@ export function applyVoicePunctuation(text: string, lang: string = 'fr-FR'): str
 
 /**
  * Extrait et déduplique les segments finaux et intermédiaires d'un événement SpeechRecognition
- * (Corrige notamment le bug cumulatif de Chrome Android en mode continu)
+ * (Corrige notamment le bug cumulatif de Chrome Android)
  */
-function extractSessionResults(results: any): { finalPart: string; interimPart: string } {
+function extractSessionResults(
+  results: any,
+  startIndex: number = 0
+): { finalPart: string; interimPart: string } {
   const finalSegments: string[] = [];
   const interimSegments: string[] = [];
 
-  for (let i = 0; i < results.length; i++) {
+  const safeStart = Math.max(0, Math.min(startIndex, results.length));
+
+  for (let i = safeStart; i < results.length; i++) {
     const item = results[i];
     const rawPiece = (item[0]?.transcript || '').trim();
     if (!rawPiece) continue;
@@ -76,21 +81,30 @@ function extractSessionResults(results: any): { finalPart: string; interimPart: 
     if (item.isFinal) {
       if (finalSegments.length > 0) {
         const prev = finalSegments[finalSegments.length - 1];
-        const prevLower = prev.toLowerCase();
-        const currLower = rawPiece.toLowerCase();
+        const prevNorm = prev.toLowerCase().replace(/[.,!?;:…]+$/, '').trim();
+        const currNorm = rawPiece.toLowerCase().replace(/[.,!?;:…]+$/, '').trim();
 
         // Sur Android Chrome, chaque résultat final peut contenir la totalité des résultats précédents
-        if (currLower.startsWith(prevLower)) {
+        if (prevNorm && (currNorm === prevNorm || currNorm.startsWith(prevNorm))) {
           finalSegments[finalSegments.length - 1] = rawPiece;
           continue;
         }
-        // Si le segment est identique au précédent, ignorer le doublon
-        if (currLower === prevLower) {
+        // Si le segment précédent contient déjà ce nouveau segment (répétition partielle Android)
+        if (currNorm && prevNorm.startsWith(currNorm)) {
           continue;
         }
       }
       finalSegments.push(rawPiece);
     } else {
+      if (interimSegments.length > 0) {
+        const prevInterim = interimSegments[interimSegments.length - 1];
+        const prevNorm = prevInterim.toLowerCase().replace(/[.,!?;:…]+$/, '').trim();
+        const currNorm = rawPiece.toLowerCase().replace(/[.,!?;:…]+$/, '').trim();
+        if (prevNorm && (currNorm === prevNorm || currNorm.startsWith(prevNorm))) {
+          interimSegments[interimSegments.length - 1] = rawPiece;
+          continue;
+        }
+      }
       interimSegments.push(rawPiece);
     }
   }
@@ -99,8 +113,12 @@ function extractSessionResults(results: any): { finalPart: string; interimPart: 
   let interimPart = interimSegments.join(' ').trim();
 
   // Sur Android, l'interim peut aussi répéter le dernier segment final
-  if (finalPart && interimPart && interimPart.toLowerCase().startsWith(finalPart.toLowerCase())) {
-    interimPart = interimPart.slice(finalPart.length).trim();
+  if (finalPart && interimPart) {
+    const finalNorm = finalPart.toLowerCase().replace(/[.,!?;:…]+$/, '').trim();
+    const interimLower = interimPart.toLowerCase();
+    if (finalNorm && interimLower.startsWith(finalNorm)) {
+      interimPart = interimPart.slice(finalNorm.length).replace(/^[.,!?;:…\s]+/, '').trim();
+    }
   }
 
   return { finalPart, interimPart };
@@ -114,22 +132,48 @@ export function useSpeechRecognition(
   const [transcript, setTranscript] = useState<string>('');
   const [interimTranscript, setInterimTranscript] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+  const [canUseServerTranscribe, setCanUseServerTranscribe] = useState<boolean>(false);
 
   const isWebSpeechSupported =
     typeof window !== 'undefined' &&
     Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
 
-  const isRecorderSupported =
+  const hasMediaRecorderAPI =
     typeof window !== 'undefined' &&
     typeof navigator !== 'undefined' &&
     Boolean(navigator.mediaDevices?.getUserMedia) &&
     typeof window.MediaRecorder !== 'undefined';
 
+  // Le mode enregistreur serveur n'est proposé que si le backend IA (/api/health) est réellement actif (non statique sur Vercel)
+  const isRecorderSupported = hasMediaRecorderAPI && canUseServerTranscribe;
   const isSupported = isWebSpeechSupported || isRecorderSupported;
 
-  const [engineMode, setEngineMode] = useState<DictationEngineMode>(() =>
-    isWebSpeechSupported ? 'webspeech' : 'recorder'
-  );
+  const [engineMode, setEngineMode] = useState<DictationEngineMode>('webspeech');
+  const canUseServerTranscribeRef = useRef<boolean>(false);
+
+  // Vérifier une seule fois si le serveur IA (/api/ai/transcribe) est disponible (ex: inactif sur Vercel statique)
+  useEffect(() => {
+    let mounted = true;
+    fetch('/api/health')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!mounted) return;
+        const available = Boolean(data && data.status === 'ok' && data.hasApiKey);
+        canUseServerTranscribeRef.current = available;
+        setCanUseServerTranscribe(available);
+        if (!isWebSpeechSupported && available && hasMediaRecorderAPI) {
+          setEngineMode('recorder');
+        }
+      })
+      .catch(() => {
+        if (!mounted) return;
+        canUseServerTranscribeRef.current = false;
+        setCanUseServerTranscribe(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [isWebSpeechSupported, hasMediaRecorderAPI]);
 
   // Refs pour callbacks afin d'éviter toute fermeture (closure) périmée
   const callbacksRef = useRef<UseSpeechRecognitionOptions>({});
@@ -145,18 +189,37 @@ export function useSpeechRecognition(
 
   const recognitionRef = useRef<any | null>(null);
   const shouldKeepListeningRef = useRef<boolean>(false);
+  const isAutoRestartRef = useRef<boolean>(false);
+  const hasStartedOnceInSessionRef = useRef<boolean>(false);
+  const networkRetryCountRef = useRef<number>(0);
+  const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopSafetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeLangRef = useRef<string>('fr-FR');
 
   // Textes accumulés à travers les redémarrages automatiques d'une même session d'écoute
   const accumulatedPriorSessionsRef = useRef<string>('');
   const currentInstanceFinalRef = useRef<string>('');
   const currentInstanceInterimRef = useRef<string>('');
+  const lastNonEmptyInterimRef = useRef<string>('');
   const lastEmittedFinalLengthRef = useRef<number>(0);
+  const lastRawResultsLengthRef = useRef<number>(0);
+  const resultStartIndexRef = useRef<number>(0);
 
   // Refs pour le mode MediaRecorder + Transcription IA
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+
+  const clearTimers = useCallback(() => {
+    if (restartTimerRef.current) {
+      clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+    if (stopSafetyTimerRef.current) {
+      clearTimeout(stopSafetyTimerRef.current);
+      stopSafetyTimerRef.current = null;
+    }
+  }, []);
 
   const stopMediaStream = useCallback(() => {
     if (mediaStreamRef.current) {
@@ -171,11 +234,62 @@ export function useSpeechRecognition(
     }
   }, []);
 
+  /**
+   * Consolide les segments finaux et intermédiaires non encore validés de la sous-session courante
+   */
+  const consolidateCurrentSession = useCallback(() => {
+    const finalStr = currentInstanceFinalRef.current;
+    let leftoverInterim =
+      currentInstanceInterimRef.current || lastNonEmptyInterimRef.current;
+
+    if (
+      finalStr &&
+      leftoverInterim &&
+      finalStr.toLowerCase().endsWith(leftoverInterim.toLowerCase())
+    ) {
+      leftoverInterim = '';
+    }
+
+    const sessionCombined = [finalStr, leftoverInterim]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+
+    if (sessionCombined) {
+      accumulatedPriorSessionsRef.current = [
+        accumulatedPriorSessionsRef.current,
+        sessionCombined,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .trim();
+    }
+
+    if (leftoverInterim && callbacksRef.current.onFinalSegment) {
+      callbacksRef.current.onFinalSegment(leftoverInterim);
+    }
+
+    currentInstanceFinalRef.current = '';
+    currentInstanceInterimRef.current = '';
+    lastNonEmptyInterimRef.current = '';
+    lastEmittedFinalLengthRef.current = 0;
+    lastRawResultsLengthRef.current = 0;
+    resultStartIndexRef.current = 0;
+    setInterimTranscript('');
+    setTranscript(accumulatedPriorSessionsRef.current);
+
+    if (callbacksRef.current.onSessionUpdate && accumulatedPriorSessionsRef.current) {
+      callbacksRef.current.onSessionUpdate(accumulatedPriorSessionsRef.current, '');
+    }
+  }, []);
+
   const resetSessionTranscript = useCallback(() => {
     accumulatedPriorSessionsRef.current = '';
     currentInstanceFinalRef.current = '';
     currentInstanceInterimRef.current = '';
+    lastNonEmptyInterimRef.current = '';
     lastEmittedFinalLengthRef.current = 0;
+    resultStartIndexRef.current = lastRawResultsLengthRef.current;
     setTranscript('');
     setInterimTranscript('');
   }, []);
@@ -183,8 +297,10 @@ export function useSpeechRecognition(
   // Démarrage du mode Enregistrement Audio + Transcription IA serveur (/api/ai/transcribe)
   const startRecorderListening = useCallback(
     async (lang: string) => {
-      if (!isRecorderSupported) {
-        setError('Votre navigateur ne supporte pas la capture microphone.');
+      if (!hasMediaRecorderAPI || !canUseServerTranscribeRef.current) {
+        setError(
+          'La dictée vocale nécessite Google Chrome, Microsoft Edge ou Safari sur cet appareil.'
+        );
         setIsListening(false);
         return;
       }
@@ -241,17 +357,13 @@ export function useSpeechRecognition(
           const mimeType = recorder.mimeType || 'audio/webm';
           const audioBlob = new Blob(chunks, { type: mimeType });
 
-          // Ignorer les enregistrements vides ou trop courts (< 200 octets)
           if (audioBlob.size < 200) return;
 
           setIsTranscribing(true);
           try {
             const base64Audio = await new Promise<string>((resolve, reject) => {
               const reader = new FileReader();
-              reader.onloadend = () => {
-                const res = reader.result as string;
-                resolve(res);
-              };
+              reader.onloadend = () => resolve(reader.result as string);
               reader.onerror = () => reject(new Error('Échec de lecture du flux audio'));
               reader.readAsDataURL(audioBlob);
             });
@@ -267,9 +379,13 @@ export function useSpeechRecognition(
             });
 
             if (!response.ok) {
+              // Si la route serveur n'est pas disponible (ex: Vercel), revenir immédiatement à WebSpeech
+              if (isWebSpeechSupported) {
+                setEngineMode('webspeech');
+              }
               const errData = await response.json().catch(() => ({}));
               throw new Error(
-                errData.error || errData.message || `Erreur de transcription (${response.status})`
+                errData.error || errData.message || `Service de transcription indisponible (${response.status})`
               );
             }
 
@@ -293,12 +409,12 @@ export function useSpeechRecognition(
                 callbacksRef.current.onFinalSegment(formatted);
               }
             } else {
-              setError('Aucune parole détectée dans l’enregistrement. Parlez distinctement près du micro.');
+              setError('Aucune parole détectée. Parlez distinctement près du microphone.');
             }
           } catch (err: any) {
             console.error('Erreur transcription audio :', err);
             setError(
-              err?.message || 'Impossible de transcrire l’enregistrement vocal. Vérifiez votre connexion.'
+              err?.message || 'Impossible de transcrire l’enregistrement vocal.'
             );
           } finally {
             setIsTranscribing(false);
@@ -313,7 +429,7 @@ export function useSpeechRecognition(
         setIsListening(false);
         if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
           setError(
-            'Accès au microphone refusé ou bloqué par le navigateur. Autorisez le microphone dans la barre d’adresse ou ouvrez l’application dans un nouvel onglet.'
+            'Accès au microphone refusé ou bloqué par le navigateur. Autorisez le microphone dans la barre d’adresse.'
           );
         } else if (err?.name === 'NotFoundError') {
           setError('Aucun microphone détecté sur cet appareil.');
@@ -322,31 +438,37 @@ export function useSpeechRecognition(
         }
       }
     },
-    [isRecorderSupported, stopMediaStream]
+    [hasMediaRecorderAPI, isWebSpeechSupported, stopMediaStream]
   );
 
-  // Démarrage d'une instance fraîche de Web Speech API
+  // Démarrage d'une instance Web Speech API (100% client-side, compatible Vercel & PWA)
   const launchWebSpeechInstance = useCallback(
-    (lang: string) => {
+    (lang: string, isAutoRestart: boolean = false) => {
       const SpeechRecognitionAPI =
-        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+        typeof window !== 'undefined'
+          ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+          : null;
 
       if (!SpeechRecognitionAPI) {
-        if (isRecorderSupported) {
+        if (canUseServerTranscribeRef.current && hasMediaRecorderAPI) {
           setEngineMode('recorder');
           startRecorderListening(lang);
         } else {
-          setError('La reconnaissance vocale n’est pas supportée par ce navigateur.');
+          setIsListening(false);
+          setError(
+            'La reconnaissance vocale n’est pas supportée par ce navigateur. Utilisez Google Chrome, Microsoft Edge ou Safari.'
+          );
         }
         return;
       }
 
-      // Arrêter proprement toute instance précédente
+      // Nettoyer proprement toute instance précédente
       if (recognitionRef.current) {
         try {
           recognitionRef.current.onend = null;
           recognitionRef.current.onerror = null;
           recognitionRef.current.onresult = null;
+          recognitionRef.current.onstart = null;
           recognitionRef.current.abort();
         } catch {
           // Ignorer
@@ -355,26 +477,51 @@ export function useSpeechRecognition(
       }
 
       try {
+        const isAndroid =
+          typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+
         const recognition = new SpeechRecognitionAPI();
-        recognition.continuous = true;
+        // Sur Android Chrome, continuous=true provoque des répétitions cumulatives ou blocages ;
+        // continuous=false + relance automatique dans onend offre une dictée fluide sans doublons.
+        recognition.continuous = !isAndroid;
         recognition.interimResults = true;
         recognition.maxAlternatives = 1;
         recognition.lang = lang;
 
+        isAutoRestartRef.current = isAutoRestart;
         currentInstanceFinalRef.current = '';
         currentInstanceInterimRef.current = '';
+        lastNonEmptyInterimRef.current = '';
         lastEmittedFinalLengthRef.current = 0;
+        lastRawResultsLengthRef.current = 0;
+        resultStartIndexRef.current = 0;
 
         recognition.onstart = () => {
+          hasStartedOnceInSessionRef.current = true;
+          isAutoRestartRef.current = false;
+          networkRetryCountRef.current = 0;
           setIsListening(true);
           setError(null);
         };
 
         recognition.onresult = (event: any) => {
-          const { finalPart, interimPart } = extractSessionResults(event.results);
+          if (!event?.results) return;
+          lastRawResultsLengthRef.current = event.results.length;
+
+          const { finalPart, interimPart } = extractSessionResults(
+            event.results,
+            resultStartIndexRef.current
+          );
 
           const formattedFinal = applyVoicePunctuation(finalPart, lang);
           const formattedInterim = applyVoicePunctuation(interimPart, lang);
+
+          if (formattedFinal.length > currentInstanceFinalRef.current.length) {
+            // Un nouveau segment final a intégré l'ancien segment intermédiaire
+            lastNonEmptyInterimRef.current = formattedInterim;
+          } else if (formattedInterim) {
+            lastNonEmptyInterimRef.current = formattedInterim;
+          }
 
           currentInstanceFinalRef.current = formattedFinal;
           currentInstanceInterimRef.current = formattedInterim;
@@ -389,7 +536,12 @@ export function useSpeechRecognition(
 
           // Mise à jour temps réel dans l'éditeur (final + interim en cours de prononciation)
           if (callbacksRef.current.onSessionUpdate) {
-            callbacksRef.current.onSessionUpdate(fullCommitted, formattedInterim);
+            const effectiveInterim =
+              formattedInterim ||
+              (!formattedFinal && lastNonEmptyInterimRef.current ? lastNonEmptyInterimRef.current : '');
+            if (fullCommitted || effectiveInterim) {
+              callbacksRef.current.onSessionUpdate(fullCommitted, effectiveInterim);
+            }
           }
 
           // Support du callback incrémental onFinalSegment
@@ -408,24 +560,48 @@ export function useSpeechRecognition(
         recognition.onerror = (event: any) => {
           const errCode = event?.error;
 
-          if (errCode === 'aborted') {
+          if (errCode === 'aborted' || errCode === 'no-speech') {
             return;
           }
 
-          // En cas de silence prolongé ('no-speech'), on laisse onend relancer si l'écoute est toujours active
-          if (errCode === 'no-speech') {
+          // Si l'erreur survient lors d'une relance automatique après une phrase déjà dictée
+          // (ex. iOS Safari ou mobile refusant un start() hors clic direct),
+          // on termine proprement l'écoute sans afficher de fausse erreur et en conservant le texte dicté.
+          if (isAutoRestartRef.current || hasStartedOnceInSessionRef.current) {
+            if (
+              errCode === 'not-allowed' ||
+              errCode === 'service-not-allowed' ||
+              errCode === 'network'
+            ) {
+              if (errCode === 'network' && networkRetryCountRef.current < 1) {
+                networkRetryCountRef.current += 1;
+                return; // Laisser onend tenter une relance rapide
+              }
+              consolidateCurrentSession();
+              shouldKeepListeningRef.current = false;
+              setIsListening(false);
+              return;
+            }
+          }
+
+          // Sur le tout premier démarrage, tenter 1 relance rapide si erreur 'network' transitoire
+          if (errCode === 'network' && networkRetryCountRef.current < 1) {
+            networkRetryCountRef.current += 1;
+            clearTimers();
+            restartTimerRef.current = setTimeout(() => {
+              if (shouldKeepListeningRef.current) {
+                launchWebSpeechInstance(activeLangRef.current, true);
+              }
+            }, 250);
             return;
           }
 
-          // Si le service réseau WebSpeech de Chrome échoue ('network' ou 'service-not-allowed'),
-          // basculer automatiquement sur l'enregistrement MediaRecorder + Transcription IA serveur
+          // Bascule vers l'enregistreur IA UNIQUEMENT si le serveur IA est réellement disponible
           if (
             (errCode === 'network' || errCode === 'service-not-allowed') &&
-            isRecorderSupported
+            canUseServerTranscribeRef.current &&
+            hasMediaRecorderAPI
           ) {
-            console.warn(
-              `[Dictation] Web Speech API (${errCode}) indisponible, bascule automatique vers l'enregistreur IA.`
-            );
             shouldKeepListeningRef.current = false;
             recognitionRef.current = null;
             setEngineMode('recorder');
@@ -434,67 +610,52 @@ export function useSpeechRecognition(
           }
 
           shouldKeepListeningRef.current = false;
+          consolidateCurrentSession();
           setIsListening(false);
 
           if (errCode === 'not-allowed' || errCode === 'security') {
             setError(
-              'Accès au microphone refusé ou bloqué (Iframe/Permissions). Autorisez le micro dans votre navigateur ou ouvrez l’application dans un nouvel onglet.'
+              'Accès au microphone refusé ou bloqué. Autorisez le microphone dans les paramètres du navigateur (icône cadenas de la barre d’adresse).'
             );
           } else if (errCode === 'audio-capture') {
-            setError('Aucun microphone détecté ou le microphone est utilisé par une autre application.');
-          } else if (errCode === 'network') {
-            setError('Erreur réseau du service de reconnaissance vocale du navigateur.');
+            setError(
+              'Aucun microphone détecté ou le microphone est utilisé par une autre application.'
+            );
+          } else if (errCode === 'network' || errCode === 'service-not-allowed') {
+            setError(
+              'Le service de reconnaissance vocale du navigateur est indisponible ou bloqué (utilisez Google Chrome, Microsoft Edge ou Safari avec une connexion active).'
+            );
           } else {
             setError(`Erreur de dictée vocale (${errCode || 'inconnue'}).`);
           }
         };
 
         recognition.onend = () => {
-          // Consolider tout texte final ou intermédiaire restant de cette sous-session
-          const sessionCombined = [
-            currentInstanceFinalRef.current,
-            // Si l'utilisateur a arrêté avant la finalisation d'un segment intermédiaire, on le conserve !
-            !shouldKeepListeningRef.current ? currentInstanceInterimRef.current : '',
-          ]
-            .filter(Boolean)
-            .join(' ')
-            .trim();
-
-          if (sessionCombined) {
-            accumulatedPriorSessionsRef.current = [
-              accumulatedPriorSessionsRef.current,
-              sessionCombined,
-            ]
-              .filter(Boolean)
-              .join(' ')
-              .trim();
+          if (stopSafetyTimerRef.current) {
+            clearTimeout(stopSafetyTimerRef.current);
+            stopSafetyTimerRef.current = null;
           }
 
-          // Si un segment intermédiaire n'avait pas encore été émis via onFinalSegment à l'arrêt
-          if (
-            !shouldKeepListeningRef.current &&
-            currentInstanceInterimRef.current &&
-            callbacksRef.current.onFinalSegment
-          ) {
-            callbacksRef.current.onFinalSegment(currentInstanceInterimRef.current);
-          }
-
-          currentInstanceFinalRef.current = '';
-          currentInstanceInterimRef.current = '';
-          lastEmittedFinalLengthRef.current = 0;
-          setInterimTranscript('');
-
-          if (callbacksRef.current.onSessionUpdate) {
-            callbacksRef.current.onSessionUpdate(accumulatedPriorSessionsRef.current, '');
-          }
+          // Consolider systématiquement tout texte final ou intermédiaire prononcé durant cette sous-session
+          consolidateCurrentSession();
 
           // Si l'utilisateur n'a pas cliqué sur Arrêter, relancer automatiquement la reconnaissance
           if (shouldKeepListeningRef.current) {
-            setTimeout(() => {
-              if (shouldKeepListeningRef.current) {
-                launchWebSpeechInstance(activeLangRef.current);
+            clearTimers();
+            restartTimerRef.current = setTimeout(() => {
+              if (!shouldKeepListeningRef.current) return;
+              // Tenter d'abord de redémarrer la même instance SpeechRecognition (préserve mieux l'autorisation sur mobile)
+              if (recognitionRef.current) {
+                try {
+                  isAutoRestartRef.current = true;
+                  recognitionRef.current.start();
+                  return;
+                } catch {
+                  // Si l'instance ne peut pas être redémarrée directement, recréer une instance propre
+                }
               }
-            }, 120);
+              launchWebSpeechInstance(activeLangRef.current, true);
+            }, 80);
           } else {
             setIsListening(false);
           }
@@ -504,41 +665,65 @@ export function useSpeechRecognition(
         recognition.start();
       } catch (e: any) {
         console.error('Échec démarrage Web Speech :', e);
-        if (isRecorderSupported) {
+        if (isAutoRestartRef.current || hasStartedOnceInSessionRef.current) {
+          consolidateCurrentSession();
+          shouldKeepListeningRef.current = false;
+          setIsListening(false);
+          return;
+        }
+        if (canUseServerTranscribeRef.current && hasMediaRecorderAPI) {
           setEngineMode('recorder');
           startRecorderListening(lang);
         } else {
+          shouldKeepListeningRef.current = false;
           setIsListening(false);
-          setError('Impossible de démarrer la reconnaissance vocale sur ce navigateur.');
+          setError(
+            'Impossible de démarrer la reconnaissance vocale. Vérifiez les permissions du microphone dans votre navigateur.'
+          );
         }
       }
     },
-    [isRecorderSupported, startRecorderListening]
+    [
+      hasMediaRecorderAPI,
+      startRecorderListening,
+      consolidateCurrentSession,
+      clearTimers,
+    ]
   );
 
   const startListening = useCallback(
-    async (lang = 'fr-FR') => {
+    (lang = 'fr-FR') => {
+      clearTimers();
       setError(null);
       activeLangRef.current = lang;
+      hasStartedOnceInSessionRef.current = false;
+      isAutoRestartRef.current = false;
+      networkRetryCountRef.current = 0;
       resetSessionTranscript();
 
       if (!isSupported) {
-        setError('La dictée vocale n’est pas supportée sur ce navigateur.');
+        setError(
+          'La dictée vocale n’est pas supportée sur ce navigateur. Utilisez Google Chrome, Microsoft Edge ou Safari.'
+        );
         return;
       }
 
-      if (engineMode === 'recorder' || !isWebSpeechSupported) {
+      if (
+        (engineMode === 'recorder' && canUseServerTranscribeRef.current) ||
+        (!isWebSpeechSupported && canUseServerTranscribeRef.current)
+      ) {
         shouldKeepListeningRef.current = false;
-        await startRecorderListening(lang);
+        void startRecorderListening(lang);
       } else {
         shouldKeepListeningRef.current = true;
-        launchWebSpeechInstance(lang);
+        launchWebSpeechInstance(lang, false);
       }
     },
     [
       isSupported,
       engineMode,
       isWebSpeechSupported,
+      clearTimers,
       resetSessionTranscript,
       startRecorderListening,
       launchWebSpeechInstance,
@@ -547,6 +732,8 @@ export function useSpeechRecognition(
 
   const stopListening = useCallback(() => {
     shouldKeepListeningRef.current = false;
+    isAutoRestartRef.current = false;
+    clearTimers();
 
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       try {
@@ -559,23 +746,35 @@ export function useSpeechRecognition(
     }
 
     if (recognitionRef.current) {
+      // Filet de sécurité : si le navigateur ne déclenche pas onend dans les 350ms après stop()
+      stopSafetyTimerRef.current = setTimeout(() => {
+        consolidateCurrentSession();
+        setIsListening(false);
+      }, 350);
+
       try {
         recognitionRef.current.stop();
       } catch {
+        clearTimers();
+        consolidateCurrentSession();
         setIsListening(false);
       }
     } else {
+      consolidateCurrentSession();
       setIsListening(false);
     }
-  }, [stopMediaStream]);
+  }, [clearTimers, stopMediaStream, consolidateCurrentSession]);
 
   // Nettoyage complet au démontage du composant
   useEffect(() => {
     return () => {
       shouldKeepListeningRef.current = false;
+      clearTimers();
       if (recognitionRef.current) {
         try {
           recognitionRef.current.onend = null;
+          recognitionRef.current.onerror = null;
+          recognitionRef.current.onresult = null;
           recognitionRef.current.abort();
         } catch {
           // Ignorer
@@ -591,7 +790,7 @@ export function useSpeechRecognition(
       }
       stopMediaStream();
     };
-  }, [stopMediaStream]);
+  }, [clearTimers, stopMediaStream]);
 
   return {
     isListening,

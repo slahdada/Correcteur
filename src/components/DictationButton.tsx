@@ -71,10 +71,6 @@ export const DictationButton: React.FC<DictationButtonProps> = ({
   const baseTextRef = useRef<string>(currentText || '');
   const lastAppliedTextRef = useRef<string>(currentText || '');
 
-  useEffect(() => {
-    currentTextRef.current = currentText || '';
-  }, [currentText]);
-
   const speechRec = useSpeechRecognition({
     onSessionUpdate: (fullSessionText, interimText) => {
       if (onTextChange) {
@@ -84,6 +80,7 @@ export const DictationButton: React.FC<DictationButtonProps> = ({
           interimText
         );
         lastAppliedTextRef.current = combined;
+        currentTextRef.current = combined;
         onTextChange(combined);
       }
     },
@@ -95,20 +92,20 @@ export const DictationButton: React.FC<DictationButtonProps> = ({
     },
   });
 
-  // Si l'utilisateur clique sur « Supprimer » pour vider le champ pendant que la dictée est active
+  // Synchroniser currentTextRef et détecter uniquement un effacement explicite par l'utilisateur (bouton Supprimer)
   useEffect(() => {
-    if (
-      speechRec.isListening &&
-      currentText === '' &&
-      lastAppliedTextRef.current !== ''
-    ) {
+    const val = currentText ?? '';
+    const prevApplied = lastAppliedTextRef.current;
+    currentTextRef.current = val;
+
+    if (speechRec.isListening && val === '' && prevApplied !== '') {
       baseTextRef.current = '';
       lastAppliedTextRef.current = '';
       speechRec.resetSessionTranscript();
     }
-  }, [currentText, speechRec]);
+  }, [currentText, speechRec.isListening, speechRec.resetSessionTranscript]);
 
-  const handleToggle = async () => {
+  const handleToggle = () => {
     setShowLangMenu(false);
     if (speechRec.isListening) {
       speechRec.stopListening();
@@ -119,18 +116,19 @@ export const DictationButton: React.FC<DictationButtonProps> = ({
       if (onStartDictation) {
         onStartDictation();
       }
-      await speechRec.startListening(dictationLang);
+      // Appel synchrone direct dans le gestionnaire de clic (requis par Safari iOS / Chrome Android sur Vercel)
+      speechRec.startListening(dictationLang);
     }
   };
 
-  const handleSelectLanguage = async (newLang: string) => {
+  const handleSelectLanguage = (newLang: string) => {
     setDictationLang(newLang);
     if (typeof window !== 'undefined') {
       localStorage.setItem('typograph_dictation_lang', newLang);
     }
     setShowLangMenu(false);
 
-    // Si l'écoute est en cours, basculer immédiatement vers la nouvelle langue sans perdre le texte déjà dicté
+    // Si l'écoute est en cours, basculer vers la nouvelle langue sans perdre le texte déjà dicté
     if (speechRec.isListening) {
       baseTextRef.current = currentTextRef.current || '';
       lastAppliedTextRef.current = baseTextRef.current;
@@ -140,6 +138,16 @@ export const DictationButton: React.FC<DictationButtonProps> = ({
       }, 180);
     }
   };
+
+  const isInIframe =
+    typeof window !== 'undefined' &&
+    (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
 
   const isPermissionError =
     speechRec.error &&
@@ -198,11 +206,11 @@ export const DictationButton: React.FC<DictationButtonProps> = ({
         )}
       </button>
 
-      {/* Bouton de configuration (Langue & Mode de dictée) */}
+      {/* Bouton de configuration (Langue de dictée) */}
       <button
         type="button"
         onClick={() => setShowLangMenu(!showLangMenu)}
-        title="Choisir la langue et le mode de dictée vocale"
+        title="Choisir la langue de dictée vocale"
         className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
           showLangMenu
             ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-300'
@@ -257,7 +265,7 @@ export const DictationButton: React.FC<DictationButtonProps> = ({
             </button>
           </div>
 
-          {/* Choix du moteur si les deux sont supportés */}
+          {/* Choix du moteur uniquement si le serveur IA de transcription est actif */}
           {speechRec.isWebSpeechSupported && speechRec.isRecorderSupported && (
             <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1">
               <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
@@ -296,7 +304,7 @@ export const DictationButton: React.FC<DictationButtonProps> = ({
                 <Sparkles className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                 <div>
                   <span className="block text-[11px]">Transcription IA haute précision</span>
-                  <span className="block text-[10px] text-slate-400">Compatible tous navigateurs</span>
+                  <span className="block text-[10px] text-slate-400">Serveur Gemini actif</span>
                 </div>
               </button>
             </div>
@@ -345,7 +353,7 @@ export const DictationButton: React.FC<DictationButtonProps> = ({
                 </button>
               )}
 
-            {isPermissionError && (
+            {isPermissionError && isInIframe && (
               <a
                 href={currentHref}
                 target="_blank"
